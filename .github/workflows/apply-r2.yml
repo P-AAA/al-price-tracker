@@ -1,4 +1,4 @@
-# R2 payload diagnostic trigger
+# R2 payload apply v2
 name: Apply R2 Payload
 
 on:
@@ -10,41 +10,40 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: fetch-aluminum-price
+  cancel-in-progress: false
+
 jobs:
-  diag:
+  apply:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Probe download and write public report
+      - name: Apply payload
         run: |
+          set -euxo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          OUT=/tmp/r2_diag.txt
-          {
-            echo "date: $(date -u +%FT%TZ)"
-            echo "--- curl headers ---"
-            curl -sSIL --max-time 30 "https://envs.sh/Q3iH8uzG.zip" 2>&1 | head -40 || true
-            echo "--- curl download ---"
-            code=$(curl -sSL --max-time 60 -o /tmp/r2_payload.zip -w '%{http_code} %{size_download}' "https://envs.sh/Q3iH8uzG.zip" 2>&1) || true
-            echo "curl_result=$code"
-            ls -l /tmp/r2_payload.zip 2>&1 || true
-            file /tmp/r2_payload.zip 2>&1 || true
-            echo "--- unzip list ---"
-            unzip -l /tmp/r2_payload.zip 2>&1 | head -40 || true
-            echo "--- git status ---"
-            git status --short 2>&1 || true
-            echo "--- git branch ---"
-            git branch -vv 2>&1 || true
-            echo "--- git remote ---"
-            git remote -v 2>&1 || true
-          } > "$OUT" 2>&1
-          cp "$OUT" r2_diag.txt
+          curl -fsSL --retry 3 --max-time 90 "https://envs.sh/Q3iH8uzG.zip" -o /tmp/r2_payload.zip
+          test -s /tmp/r2_payload.zip
+          unzip -oq /tmp/r2_payload.zip -d /tmp/r2_payload
+          cp -a /tmp/r2_payload/. ./
+          git add -A
+          git commit -m "feat(r2): visual contrast, multi-source compare trend, real SHFE history backfill and reports"
+          git log -1 --stat
           git pull --rebase --autostash origin main || true
-          git add r2_diag.txt
-          git commit -m "chore: record R2 diagnostic report" || true
+          git push origin HEAD:main
+
+      - name: Record apply log
+        if: always()
+        run: |
+          echo "job_status=${{ job.status }}" > r2_apply_log.txt
+          git add r2_apply_log.txt || true
+          git commit -m "chore: record R2 apply result" || true
+          git pull --rebase --autostash origin main || true
           git push origin HEAD:main || true
