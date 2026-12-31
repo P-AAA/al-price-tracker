@@ -1,0 +1,100 @@
+{
+  "version": 2,
+  "settings": {
+    "timezone": "Asia/Shanghai",
+    "retention_days": 0,
+    "retention_note": "0 表示永久保留历史记录，脚本不会自动删除任何旧记录",
+    "deviation_threshold": 0.15,
+    "cross_source_threshold": 0.1,
+    "request_timeout_sec": 25,
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+  },
+  "sources": [
+    {
+      "id": "shfe_al",
+      "name": "SHFE 沪铝期货",
+      "short_name": "SHFE",
+      "type": "auto",
+      "adapter": "adapters.shfe",
+      "enabled": true,
+      "priority": 1,
+      "spec": "沪铝主力",
+      "category": "期货",
+      "market": "上海期货交易所",
+      "unit": "元/吨",
+      "currency": "CNY",
+      "homepage": "https://www.shfe.com.cn/",
+      "options": {
+        "contract_prefix": "al",
+        "dat_url_template": "https://www.shfe.com.cn/data/tradedata/future/dailydata/kx{yyyymmdd}.dat",
+        "lookback_days": 15,
+        "referer": "https://www.shfe.com.cn/"
+      }
+    },
+    {
+      "id": "ccmn_a00",
+      "name": "CCMN 长江现货 A00铝",
+      "short_name": "CCMN",
+      "type": "auto",
+      "adapter": "adapters.ccmn",
+      "enabled": true,
+      "priority": 2,
+      "spec": "A00铝",
+      "category": "现货",
+      "market": "长江",
+      "unit": "元/吨",
+      "currency": "CNY",
+      "homepage": "https://alu.ccmn.cn/",
+      "options": {
+        "page_url": "https://alu.ccmn.cn/",
+        "market_keyword": "长江现货",
+        "spec_keyword": "A00铝",
+        "referer": "https://alu.ccmn.cn/"
+      }
+    },
+    {
+      "id": "metalcharts_ali",
+      "name": "MetalCharts 铝基准价",
+      "short_name": "MetalCharts",
+      "type": "auto",
+      "adapter": "adapters.metalcharts",
+      "enabled": true,
+      "priority": 3,
+      "spec": "铝",
+      "category": "基准价",
+      "market": "全球",
+      "unit": "USD/吨",
+      "currency": "USD",
+      "homepage": "https://metalcharts.org/",
+      "options": {
+        "api_url": "https://api.metalcharts.org/v1/prices",
+        "symbol": "ALI",
+        "api_key_env": "METALCHARTS_API_KEY",
+        "auth_scheme": "Bearer"
+      }
+    },
+    {
+      "id": "manual",
+      "name": "人工录入",
+      "short_name": "人工录入",
+      "type": "manual",
+      "adapter": "adapters.manual",
+      "enabled": true,
+      "priority": 99,
+      "spec": "人工录入",
+      "category": "人工录入",
+      "market": "人工",
+      "unit": "元/吨",
+      "currency": "CNY",
+      "homepage": "",
+      "note": "Mysteel 衢州元立插边板、废铝回收价、云金属/小程序展示价等由人工录入，系统不自动抓取 Mysteel 或小程序。",
+      "options": {}
+    }
+  ],
+  "manual_presets": [
+    { "label": "衢州元立插边板（钢厂采购价）", "category": "钢厂采购价", "spec": "插边板", "source_tag": "Mysteel 人工", "market": "衢州元立" },
+    { "label": "废铝回收价", "category": "废铝", "spec": "废铝", "source_tag": "Mysteel 人工", "market": "本地回收" },
+    { "label": "云金属展示价（长江 A00铝）", "category": "现货", "spec": "A00铝", "source_tag": "云金属（人工抄录）", "market": "长江" },
+    { "label": "其他人工价格", "category": "其他", "spec": "其他", "source_tag": "人工录入", "market": "" }
+  ]
+}
