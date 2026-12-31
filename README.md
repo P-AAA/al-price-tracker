@@ -1,155 +1,177 @@
-# 铝价多来源定时记录 + 静态 HTML 数据看板 + 表格导出
+# 铝价数据看板（多来源定时记录 + 人工补录 + 历史导出）
 
-纯静态铝价系统：GitHub Actions 定时抓取多个公开来源，写入仓库 JSON；GitHub Pages 托管静态页面（`index.html + app.js + charts.js + export.js`），查看最新价、趋势、多来源对比、基差、状态分布、历史表，并导出 CSV / Excel / 图表 PNG。**不接入任何推送通知**。
+个人铝价数据看板：GitHub Actions 定时抓取公开来源并写入仓库 JSON，GitHub Pages 托管纯静态页面。**定位是简单看板，不做复杂金融分析**。
 
 - 线上看板：https://p-aaa.github.io/al-price-tracker/
 - 仓库：https://github.com/P-AAA/al-price-tracker
 
-> **口径声明**：自动抓取的是**公开期货 / 现货基准价**（SHFE 沪铝期货、CCMN 长江现货 A00铝、MetalCharts 备援），**不是 Mysteel 衢州元立钢厂采购价**。Mysteel 衢州元立插边板、废铝回收价、云金属/小程序展示价等只在页面“手工录入”区人工记录，系统**不自动抓取 Mysteel 或任何小程序**。
+> **口径声明**：自动抓取的是公开期货/现货基准价（SHFE 沪铝期货、CCMN 长江现货 A00铝、MetalCharts 备援），**不是 Mysteel 钢厂采购价**。钢厂采购价、废铝回收价等只在“人工补录”标签手工记录，带“人工”标识，不冒充自动抓取。不同价格类别（期货/现货/基准价/钢厂采购价/废铝）不混合计算。
 
-## 一、仓库结构
+---
+
+## 一、三个一级标签
+
+### 1. 数据看板（默认首页）
+从上到下：页面标题/更新时间/导出入口 → 最新价格指标卡片 → 核心价格趋势图 → 最近 10 条记录。
+
+- **不出现人工补录表单、说明或管理操作**。
+- 指标卡按实际已有来源动态展示：最新均价、涨跌（金额+百分比，涨红跌绿）、区间、数据日期、状态、合约/市场、来源链接；无有效价格显示“—”，不虚构。
+- 趋势图：7 天 / 30 天 / 90 天 / 全部历史；品种下拉、来源多选、同品种同类别内按来源分线对比；悬停或手指触摸查看日期、价格、区间、数据日期、状态、涨跌；人工补录作为独立来源参与对应曲线。
+- 最近 10 条：桌面端表格，手机端纵向卡片（含来源/人工标识、状态、价格、涨跌）。
+- 右上角「立即刷新」与「导出」菜单；桌面端和手机端都保留明显的刷新入口。
+
+### 2. 人工补录
+原手工录入整体迁移到此独立标签，支持新增、修改、删除、搜索与分页。
+
+字段：日期、品种、类别、市场/地区、数据来源、最低价、最高价、均价（区间价留空自动取中值）、涨跌、单位、时间、来源链接、备注。
+
+- 记录保存到浏览器 `localStorage`（key `al_manual_prices_v2`），与仓库只读底稿 `data/manual_prices.json` 叠加展示；每条带「人工」标识。
+- 保存后自动进入历史数据体系，并参与对应品种/类别趋势图。
+- 支持导出 `manual_prices.json`、导入 JSON、导出完整备份 JSON。
+- 纯静态站点不能直接写入仓库文件：换设备/清缓存前请导出 `manual_prices.json`，提交到仓库 `data/manual_prices.json` 作为长期底稿（仓库底稿按 `date + time + spec + category + market + source + 区间/均价/涨跌/单位` 去重；本地删除仓库底稿会用墓碑 `_deleted` 记录，修改用 `_overrideOf` 覆盖层，不破坏原文件）。
+
+### 3. 历史数据
+完整展示自动抓取 + 人工补录记录。
+
+- 筛选：起始/结束日期、品种、类别、市场、来源、数据类型（自动/人工），关键字搜索；筛选条件变化自动回到第 1 页。
+- 排序：日期新旧、均价高低、涨跌高低；分页 20 条/页。
+- 查看详情弹窗：全部字段，含来源链接、状态、备注、抓取/录入时间。
+- 桌面端宽表格；手机端纵向卡片列表，详情/编辑/删除按钮点击区 ≥44×44px。
+- 导出入口：导出当前筛选 CSV / Excel、导出全部历史 CSV / Excel、导出完整备份 JSON、恢复备份。
+
+---
+
+## 二、导出功能
+
+| 入口 | 内容 |
+|---|---|
+| 数据看板 → 导出趋势图 PNG | 独立离屏画布（1400×760，2 倍清晰度），含图表标题、统计区间、单位、图例、来源说明 |
+| 数据看板 → 导出看板图片 | **独立标准导出布局**（1600 宽、2 倍清晰度、动态高度），含标题、更新时间、全部价格指标卡、趋势图、最近 10 条、统计日期范围与数据来源说明；不截取手机当前屏幕，不改变页面布局，不含按钮/弹窗 |
+| 数据看板/历史数据 → 导出当前筛选 CSV / Excel | 当前筛选条件下的明细 |
+| 数据看板/历史数据 → 导出全部历史 CSV / Excel | 全部自动抓取 + 人工记录（不受筛选限制） |
+| 数据看板 → 导出完整备份 JSON | 自动抓取记录 + 人工记录（含本浏览器人工） |
+| 人工补录 → 导出 manual_prices.json / 导入 JSON | 人工记录长期保存与跨设备迁移 |
+
+- CSV：UTF-8 BOM，中文表头，Excel/WPS 直接打开不乱码。
+- 明细统一列：日期、时间、数据日期、品种、类别、市场、来源、数据类型、来源链接、合约、价格、最低价、最高价、均价、涨跌、单位、币种、抓取时间、录入时间、状态、备注。
+- Excel：`明细`、`汇总`、`导出说明` 三个 sheet（SheetJS CDN）。
+- 趋势图 PNG、看板 PNG 均由离屏 Canvas 直接生成，不依赖截图工具。
+
+---
+
+## 三、数据长期保存机制
+
+- **`data/al_price.json` 永久保留**：`config/sources.json` 中 `retention_days=0`，脚本不做 90 天清理，不删除历史记录。
+- **`data/manual_prices.json` 保留**：仓库人工底稿只读叠加；界面重构不覆盖、不清空。
+- **自动抓取累积规则**：读取已有完整数组 → 按 `date + spec + category + market + source` upsert → 写回完整数组；同一天重复抓取只更新对应记录，不产生重复；保留 `date`（记录日期）、`data_date`（实际数据日期）、`time`（行情时间）、`fetched_at`（抓取时间）、`source_url`（来源链接）、`status`、`note`。
+- **备份**：历史数据页「导出完整备份 JSON」；本浏览器自动抓取数据备份层 `localStorage.al_auto_backup_v1`；人工记录自动保存在 `localStorage.al_manual_prices_v2`。
+- **恢复**：历史数据页「恢复备份」→ 选择备份 JSON → 恢复自动抓取备份层与人工记录（自动数据仓库底稿不被前端覆盖，恢复层用于补回本浏览器缺失记录）；跨设备恢复请把导出的 `al_price.json` / `manual_prices.json` 提交回仓库对应路径，或导入人工 JSON。
+- **边界如实说明**：GitHub Pages 是纯静态站点，浏览器不能直接写入仓库文件，也不能跨设备自动同步人工记录或本地备份。跨设备持久化通过“导出 JSON → 提交到仓库 → 重新打开站点”完成，不假装已实现云端保存。
+- **防误导**：抓取失败不会删除或覆盖已有有效数据；备用来源只在符合原备援规则时触发；手动刷新不覆盖人工补录数据。
+
+---
+
+## 四、数据来源（原有逻辑未改）
+
+| 来源 | 类别 / 市场 / 品种 | 请求方式 | 说明 |
+|---|---|---|---|
+| **SHFE 沪铝期货**（主源） | 期货 / 上海期货交易所 / 沪铝主力 | `GET https://www.shfe.com.cn/data/tradedata/future/dailydata/kx{YYYYMMDD}.dat` | 过滤 `PRODUCTGROUPID==al`、`PRODUCTID==al_f`，主力取 `OPENINTEREST` 最大；优先 `SETTLEMENTPRICE` 后 `CLOSEPRICE`；数据日期取实际交易日，盘中有当日空数据时回退最近有数据交易日 |
+| **CCMN 长江现货 A00铝** | 现货 / 长江 / A00铝 | `GET https://alu.ccmn.cn/` | 解析 `content1-text-div` 中含“长江现货”+“A00铝”的块：最低/最高/均价/涨跌；页面只显示 MM-DD，年份按运行日推断，跨年回退一年 |
+| **MetalCharts 备援** | 基准价 / 全球 / 铝 | `GET https://api.metalcharts.org/v1/prices?symbols=ALI` | 需 `METALCHARTS_API_KEY`（只从环境变量 / GitHub Secrets 读取）；无 key 记 `failed`、`price=null`，不伪造 |
+| **人工补录** | 钢厂采购价 / 废铝 / 现货等 | 无网络请求 | 页面人工填写，带「人工」标识 |
+
+- CCMN 历史价格 AJAX 接口需登录（返回“您好!请登录账号”），本系统不使用需登录接口，也未绕过登录。
+- `status`：`ok` 正常；`suspect` 偏离阈值超 ±15% 或跨来源差异超 10%；`stale` 失败但沿用上次有效数据并标实际数据日期；`failed` 失败且无历史有效数据（价格为空）。
+- 原有字段、来源链接和追溯能力全部保留。
+
+---
+
+## 五、每日定时抓取
+
+`.github/workflows/fetch-price.yml`：
+
+- 定时：北京时间 17:00（UTC `0 9 * * 1-5`）与兜底 21:00（UTC `0 13 * * 1-5`），周一至周五。
+- 手动/推送触发：`workflow_dispatch`（`inputs.trigger` 默认 `manual`）；push 修改抓取脚本/适配器/来源配置/workflow 时也会运行。
+- 并发控制：`concurrency: fetch-aluminum-price`，`cancel-in-progress: false`，定时与手动任务不会同时写数据。
+- 每次运行后写 `data/last_run.json`：`date, trigger, run_id, run_url, started_at, finished_at, status, summary{auto_sources,new_records,duplicate_records,failed_sources,stale_sources,suspect_sources,ok_sources,total_records}, sources[{source,source_id,status,note,records}]`。
+- 提交 `data/al_price.json` 与 `data/last_run.json`，并在日志打印 diff 与 `last_run.json` 便于核对。
+
+## 六、立即刷新（真实触发 workflow_dispatch）
+
+### 架构
+1. 页面点击「立即刷新」→ 调用刷新代理 `POST /refresh`。
+2. 代理用**服务端环境变量里的 GitHub Token** 调用 GitHub Actions `workflow_dispatch`（`inputs.trigger=ui`）。
+3. 页面轮询代理 `/status` 显示排队中/抓取中；期间按钮禁用，刷新状态持久化到 `localStorage.al_refresh_state_v1`，切标签或重载页面后仍恢复运行状态。
+4. 工作流完成后显示各来源成功/失败/未触发状态、新增记录数、重复记录数、失败来源数；自动重新读取 `data/al_price.json` 与 `data/last_run.json` 更新指标卡、趋势图和历史记录。
+5. 若已有任务在运行，代理返回 409 接入当前任务，不重复启动；冷却期内返回 429。
+
+**Token 安全**：GitHub Token 只存在于代理服务端环境变量，前端 `index.html / app.js / config/refresh.json` 中没有任何 Token；`/health` 与 `/refresh` 响应不返回 Token；前端只在 `localhost/127.0.0.1` 打开时允许用 `?api=http://127.0.0.1:8787` 调试覆盖代理地址。
+
+### 当前线上状态（如实说明）
+`config/refresh.json` 的 `endpoint` 当前为空：**代理代码已实现并通过本地端到端触发测试，但尚未部署到公网**。未配置时点击「立即刷新」会显示“立即刷新未启用”，不会伪造成功、不会只重读 JSON 冒充抓取。
+
+### 部署代理（只需一次）
+1. 创建 GitHub fine-grained PAT：仅选 `P-AAA/al-price-tracker`，权限 `Actions: Read and write`（`Contents: Read-only` 可选），不要发到聊天、不要提交仓库。
+2. Cloudflare Workers（推荐）：
+   ```bash
+   cd server
+   npx wrangler login
+   npx wrangler secret put GITHUB_TOKEN
+   npx wrangler deploy
+   ```
+3. 把生成的 `https://al-price-refresh-proxy.<子域>.workers.dev` 填入 `config/refresh.json` 的 `endpoint`，提交并等待 Pages 更新。
+4. 自定义 Node 服务器：`cd server && GITHUB_TOKEN=... PORT=8787 node node-proxy.mjs`（需 HTTPS 反向代理）。
+详情见 `server/README.md`。
+
+---
+
+## 七、文件结构
 
 ```
 /
-├── .github/workflows/fetch-price.yml   # 定时抓取 + 自动提交 data/al_price.json
-├── scripts/fetch_price.py              # 多来源抓取主脚本（读取配置 → 调适配器 → 防呆 → 写回完整数组）
-├── config/sources.json                 # 所有来源配置（enabled / priority / 口径 / 手工预设）
-├── adapters/{__init__,common,shfe,ccmn,metalcharts,manual}.py   # 每源一个适配器
-├── data/al_price.json                  # 自动抓取记录（永久保留历史）
-├── data/manual_prices.json             # 人工录入记录
-├── index.html / app.js / charts.js / export.js
-├── README.md
-└── .nojekyll
+├── index.html                     # 三标签页面、桌面/手机样式、导出与刷新面板、弹窗
+├── app.js                         # 数据加载、指标、人工补录、历史筛选分页、备份恢复、刷新状态机
+├── charts.js                      # 单核心趋势图、触摸/悬停提示、趋势图 PNG、看板 PNG
+├── export.js                      # CSV（UTF-8 BOM）、Excel（明细/汇总/导出说明）、JSON 下载
+├── config/sources.json            # 来源配置（enabled/priority/口径/人工预设；retention_days=0）
+├── config/refresh.json            # 刷新代理 endpoint（默认空）、冷却时间、Actions 链接
+├── data/al_price.json             # 自动抓取记录（永久保留）
+├── data/manual_prices.json        # 人工底稿
+├── data/last_run.json             # 最近一次抓取摘要（来源状态/计数）
+├── scripts/fetch_price.py         # 多来源抓取脚本（写 last_run.json）
+├── adapters/                      # SHFE / CCMN / MetalCharts / manual 适配器
+├── server/core.mjs                # 刷新代理核心（Cloudflare Worker 兼容）
+├── server/node-proxy.mjs          # 本地/自有服务器 Node 代理
+├── server/wrangler.toml           # Workers 配置
+├── server/README.md               # 代理部署与接口说明
+├── .github/workflows/fetch-price.yml
+├── docs/                          # 修改清单、测试报告、数据完整性核对、视口截图
+└── README.md
 ```
 
-## 二、数据源明细（真实 URL、请求方式、字段、是否需 token、可用性）
-
-| 来源 | 类别 / 市场 / 品种 | 请求 URL 与方式 | 字段与解析 | token | 2026-12-31 实测 |
-|---|---|---|---|---|---|
-| **SHFE 沪铝期货**（主源，priority=1） | 期货 / 上海期货交易所 / 沪铝主力（`al`） | `GET https://www.shfe.com.cn/data/tradedata/future/dailydata/kx{YYYYMMDD}.dat`，普通 UA + `Referer: https://www.shfe.com.cn/`，从运行日往前最多 15 天（跳过周末） | 顶层 `report_date`、`update_date`、`o_curinstrument[]`；过滤 `PRODUCTGROUPID==al`、`PRODUCTID==al_f`、`DELIVERYMONTH` 为 4 位数字（排除“小计”）；主力 = `OPENINTEREST` 最大（并列取 `VOLUME` 最大），合约 `al`+`DELIVERYMONTH`；优先 `SETTLEMENTPRICE`，空则 `CLOSEPRICE`；涨跌取 `ZD2_CHG`（结算价口径）或 `ZD1_CHG`（收盘价口径）；`update_date` 取时间 | 否 | 可用。12-31 盘中 `kx20261231.dat` 返回 200 但结算价/收盘价为空，自动回退 `kx20261230.dat`：主力 `al2703`，结算价 **17,830 元/吨**，数据日期 2026-12-30 |
-| **CCMN 长江现货 A00铝**（priority=2） | 现货 / 长江 / A00铝 | 见下方 CCMN 调研结论。实际：`GET https://alu.ccmn.cn/`（公开页面，服务端直出，无需登录） | 解析 `class="content1-text-div"` 且含“长江现货”+“A00铝”的块：`最低价：17,830`、`最高价：17,870`、`今日均价/涨跌：17,850 / -350`、日期 `12-31`（页面只显示 MM-DD，年份按运行日推断，跨年回退一年）；写入 `price_low / price_high / price_avg / change` | 否 | 可用。长江现货 A00铝：最低 **17,830**、最高 **17,870**、均价 **17,850**、涨跌 **-350**（与云金属展示一致） |
-| **MetalCharts 备援**（priority=3） | 基准价 / 全球 / 铝 | `GET https://api.metalcharts.org/v1/prices?symbols=ALI`，头 `Authorization: Bearer $METALCHARTS_API_KEY` | 按官方文档解析 `data.ALI.price`、`data.ALI.timestamp`（转北京时间取日期/时间）、`currency`、`unit`；`change24h` → `change` | **是**，key 只从环境变量 / GitHub Secrets `METALCHARTS_API_KEY` 读取，**绝不硬编码**；文档 https://metalcharts.org/metals-api/docs（免费层约 200 次/月） | 无 key 返回 401，写入 `status=failed`、`price=null`（**不伪造**）；配 key 后可用（本地无 key 未实测返回体） |
-| **人工录入**（type=manual） | 钢厂采购价 / 废铝 / 现货等 | 不发送任何网络请求 | 页面表单：日期、类型预设、品名/规格、类别、市场、来源标签、最低/最高/均价、涨跌、单位、来源链接、备注 | 否 | 可用。先存 localStorage，可下载 `manual_prices.json`、导出手工记录 CSV；长期保存由人工提交到 `data/manual_prices.json` |
-
-### CCMN 接口调研结论（如实说明）
-
-1. 历史价格页 `https://www.ccmn.cn/historyprice/` 内联 AJAX（POST JSON）：
-   - `/shop/historyData/getProductSort`（参数 `marketVmid`）**公开可用**：`marketVmid=40288092327140f601327141c0560001`（长江现货）可列出品种，`A00铝` 的 `productSortVmid=40288092327157530132716d2960000c`，元/吨、含税。
-   - `/shop/historyData/getPriceListAndDateTime`（`marketVmid`、`publishDate`）、`/shop/historyData/getPriceListStartAndEndTime` 与 `/shop/historyData/getPriceSumListStartAndEndTime`（`marketVmid`、`productSortVmid`、`startTime`、`endTime`）：**无登录实测均返回 `{"success":false,"errorCode":"-1","msg":"您好!请登录账号"}`，需要登录。** 本系统不使用需登录接口，也未绕过登录。
-2. 实际使用公开页面 `https://alu.ccmn.cn/` 的服务端直出价格块作为 CCMN 来源入口（公开、无 token）。若页面改版或受限，适配器如实失败（`stale`/`failed`），不编造价格；此时可用“手工录入”记录长江 A00铝价格。
-3. 页面只显示 `MM-DD`、无时分，因此 CCMN 记录 `time=null`，`note` 已说明。
-
-### 如果 SHFE 端点不可用
-
-- 不用 Selenium、破解 WAF、伪造 Cookie；该来源写 `stale`（沿用上次有效数据并标实际数据日期）或 `failed`（无历史数据，`price=null`）。
-- 可把 `config/sources.json` 中 SHFE 的 `options.dat_url_template` 改为**人工提供的同结构 JSON 镜像地址**；结构不同则新增/修改 `adapters/` 适配器。
-- 仍无法自动获取时在“手工录入”区人工录入（来源标签写清如“SHFE 人工抄录”）或提交到 `data/manual_prices.json`。**不伪造价格。**
-
-## 三、配置驱动与新增来源
-
-`config/sources.json`：`settings`（`retention_days=0` 永久保留、`deviation_threshold=0.15`、`cross_source_threshold=0.10`、超时、UA）；`sources[]`（`id/name/short_name/type(auto|manual)/adapter/enabled/priority/spec/category/market/unit/currency/homepage/options`）；`manual_presets[]`（手工预设）。
-
-**新增自动来源（前端不用改）**：
-1. 在 `adapters/` 新建模块（如 `adapters/newsrc.py`），暴露 `fetch(cfg, ctx) -> list[dict]`，`ctx={today, now, timeout, user_agent, config}`；返回字段至少 `price, price_low, price_high, price_avg, change, data_date, time, contract, source_url, note`（可选 `unit/currency`）；失败 `raise adapters.common.AdapterError("原因")`。
-2. 在 `config/sources.json` 的 `sources` 追加一项（`adapter: "adapters.newsrc"`、`enabled: true`、`priority`、`spec/category/market/unit/currency`）。`enabled=false` 可临时停用。
-
-主脚本按 `enabled` 与 `priority` 依次调用，单源失败不影响其他源；每天每个启用源都落一条记录（`ok/suspect/stale/failed`）。前端筛选器、图例、导出列由记录字段动态生成，不写死来源名，新增来源写入 JSON 后自动出现。
-
-**新增手工来源**：在 `manual_presets` 追加预设（`label/category/spec/source_tag/market`），表单下拉框自动出现。
-
-## 四、JSON 字段、状态与防呆
-
-### data/al_price.json（数组，按日期升序，新记录追加在末尾）
-
-**持久化规则**：默认**永久保留**，保留期 90 天限制已取消（`retention_days=0`）；脚本每次严格“**读取已有 JSON → 按 `date + spec + category + market + source` 判断更新或追加 → 写回完整数组**”，同一天重复运行只更新当天对应记录、不产生重复，历史记录原样保留，**禁止覆盖成只含当天数据的新文件**。
-
-字段：`date`（记录日期/运行日 北京时间）、`time`（行情时间，CCMN 公开页无时分则 null）、`data_date`（**实际数据日期**，非交易日/未发布时保留最近交易日）、`spec`（沪铝主力/A00铝/铝）、`category`（期货/现货/基准价）、`market`（上海期货交易所/长江/全球）、`source`（来源显示名）、`source_id`、`source_url`（实际来源链接，可追溯）、`contract`（期货合约如 al2703）、`price`（单一价）、`price_low`、`price_high`（区间价）、`price_avg`（均价/主对比值）、`change`（涨跌）、`unit`、`currency`、`fetched_at`（ISO8601 +08:00）、`status`、`note`；SHFE 附带 `price_field`、`open_interest`、`volume`。
-
-人工录入记录（`data/manual_prices.json`）：`date, time, data_date, spec, category(钢厂采购价/废铝/现货/基准价/期货/其他), market, source(来源标签), source_url, contract(null), price, price_low, price_high, price_avg, change, unit, currency, fetched_at/entered_at, status(ok), origin(manual), note`。人工记录单独表格/图表展示并带“人工录入，非自动抓取”标识，不进入自动多来源对比图。
-
-### status 与防呆
-- **ok**：抓取成功且无异常。
-- **suspect**：① 相对同来源同 spec 同 category 同 market 上一条有效价（`status=ok`）偏离超过 **±15%**，标记 suspect 且**不覆盖上一次有效值**（suspect 不作为后续有效基准）；② 同日同 spec 同 category 的**不同来源**均价差异超过 **10%**，相关记录标 suspect 并在 `note` 提示人工核对。
-- **stale**：某来源失败但有历史有效记录 → 沿用上次有效数据（价格、区间、涨跌、合约、source_url、data_date），标 stale 并写原因；当天全部自动源失败时全部为 stale/failed。
-- **failed**：失败且从无有效数据（如未配 key），`price=null`，不伪造。
-
-**Workflow 每次运行后的自查**：`git diff` 应能看到 `data/al_price.json` **末尾新增或更新了当天记录**，而不是整个文件被替换成单条记录；workflow 日志的 `git show --stat` 与 `git diff HEAD~1 -- data/al_price.json` 步骤就是直接检查方法。
-
-**未来数据量大**：允许按年份拆分 JSON（如 `data/al_price_2027.json`），但**不得自动删除旧数据**，拆分需人工执行并同步前端加载列表。
-
-## 五、GitHub Actions
-
-- 主运行：北京时间 17:00 周一至周五 → UTC cron `0 9 * * 1-5`
-- 兜底运行：北京时间 21:00 周一至周五 → UTC cron `0 13 * * 1-5`
-- 手动触发：`workflow_dispatch`；push 触发路径：`scripts/fetch_price.py`、`adapters/**`、`config/sources.json`、workflow 本身
-- 步骤：Checkout → Python 3.12 → `python scripts/fetch_price.py`（env `METALCHARTS_API_KEY` 来自 Secrets）→ 有变化则 `github-actions[bot]` 提交并推回 `main`（`permissions: contents: write`，push 前 `git pull --rebase --autostash origin main`）
-
-**手动触发步骤**：仓库页 **Actions** → 左侧 **Fetch Aluminum Prices** → 右上 **Run workflow** → 分支 `main` → 绿色 **Run workflow**；30~60 秒后刷新可见新 run，日志末尾有 `[SUMMARY] ...`，bot 提交信息为 `chore(data): update aluminum prices YYYY-MM-DD HH:MM`。
-
-**MetalCharts key（可选）**：**Settings → Secrets and variables → Actions → New repository secret**，名 `METALCHARTS_API_KEY`；未配置只记 failed，不影响 SHFE/CCMN。
-
-## 六、开启 GitHub Pages
-
-1. **Settings → Pages**；2. **Source** 选 **Deploy from a branch**；3. **Branch** 选 `main`、目录 `/ (root)` → **Save**；4. 等 1~2 分钟访问 https://p-aaa.github.io/al-price-tracker/ 。页面通过相对路径读取 `data/al_price.json`、`data/manual_prices.json`、`config/sources.json`。不要用 `actions/configure-pages` 工作流方式（本仓库 GITHUB_TOKEN 无权限创建 Pages 站点，已验证报 `Resource not accessible by integration`）。
-
-## 七、页面功能
-
-- **KPI**：最新价格（含区间）、日涨跌（金额与百分比，涨红跌绿）、数据日期（并显示记录日期）、来源/类别（自动或人工）、市场/合约、状态（正常 ok 绿 / 存疑 suspect 橙 / 滞后 stale 灰 / 失败 failed 红）。
-- **来源说明横幅 + 页脚**：明确主源 SHFE、CCMN 长江现货、MetalCharts 备援，人工录入不自动抓取 Mysteel/小程序，不同类别不混为一谈。
-- **筛选**：品种、类别、日期范围、市场多选、来源多选；变化时表格与所有图表同步；选项由数据动态生成。
-- **Chart.js 图表（每图有“导出 PNG”按钮，白底 2 倍 PNG）**：
-  1. 价格趋势折线：7/30/90 天切换；每条线为单一 `类别·品种·市场·来源`，不合并口径。
-  2. 多来源/多市场对比：**仅同一 spec + 同一 category** 内按 `来源·市场` 分线，期货/现货/基准价/废铝/钢厂采购价不混图；筛选“全部”时自动选来源最多的口径并在图下注明。
-  3. 基差/价差：`长江 A00铝现货均价 − SHFE 沪铝主力结算价` 单独序列（按记录日期配对，受日期范围与来源多选影响，不受品种/类别单选限制，图下注明口径）。
-  4. 来源对比柱状图：当前口径下最新日期各来源/市场均价，柱色区分正常/存疑/滞后。
-  5. 状态分布：当前筛选下 ok/suspect/stale/failed 数量环形图。
-- **历史表格**：日期、时间、数据日期、品种、类别、市场、来源、最低、最高、均价/价格、涨跌、合约、状态、来源链接、备注。
-- **手工录入区**（单独卡片/表格/柱状图，带“人工录入，非自动抓取”）：预设（衢州元立插边板-钢厂采购价、废铝回收价-废铝、云金属展示价-现货、其他）；可填最低/最高/均价（区间价自动取中值）、涨跌、单位、时间、来源链接、备注；存 localStorage（key `al_manual_prices_v1`）可删除本地；按钮 **下载 manual_prices.json**、**导出手工录入 CSV**（全部人工记录）。**localStorage 可能因清缓存/换设备丢失**，长期保存请下载 `manual_prices.json` 后提交/合并到仓库 `data/manual_prices.json`（纯静态站点不能直接写仓库文件，前端不硬编码任何 GitHub Token）。
-
-### 导出
-| 按钮 | 内容 | 格式 |
-|---|---|---|
-| 导出当前筛选 CSV | 当前筛选的自动记录 | CSV，**UTF-8 BOM**；列 `date,time,data_date,spec,category,market,source,source_url,contract,price,price_low,price_high,price_avg,change,unit,currency,fetched_at,status,note` |
-| 导出当前筛选 Excel | 当前筛选 → `明细`、`汇总`（按 来源+类别+市场：最新日期、最新数据日期、最新价、记录区间均价、最新涨跌、记录数、异常记录数、同类最新均价比差、基差列、最新状态、最新来源链接）、`基差序列` | `.xlsx`（SheetJS CDN） |
-| **导出全量历史 CSV** | **全部**自动记录（不受当前筛选限制，用于定期备份） | CSV（UTF-8 BOM） |
-| **导出全量历史 Excel** | **全部**自动记录（不受当前筛选限制），`明细`、`汇总`、`基差序列` | `.xlsx` |
-| 导出手工录入 CSV | 全部人工记录（仓库文件 + 本浏览器） | CSV（UTF-8 BOM） |
-| 下载 manual_prices.json | 全部人工记录（可提交到 `data/manual_prices.json`） | JSON |
-| 图表“导出 PNG” | 当前图表画布 | PNG |
-
-## 八、系统边界与注意事项
-
-1. 自动抓取的是公开的**沪铝期货价（SHFE 结算价/收盘价）**、**长江现货 A00铝区间/均价**、**MetalCharts 铝基准价（ALI）**；**不是** Mysteel 衢州元立钢厂采购价或废铝回收价。
-2. 系统**不会自动抓取** Mysteel、微信小程序（如“云金属”）；相关价格只人工录入，页面用“人工录入，非自动抓取”区分，准确性由录入人负责。
-3. 期货/现货/基准价/废铝/钢厂采购价在筛选、对比图（严格同 spec+category）、状态图、导出中均保留 `category`，不混图、不改口径。
-4. 纯静态站点不能写仓库 JSON；手工录入只存 localStorage，长期保存靠下载后人工提交；前端不硬编码 Token。
-5. 抓取失败只写 `stale`（沿用上次有效数据并标实际数据日期）或 `failed`（价格为空）；`suspect` 不覆盖历史有效值。
-6. 合规抓取：只用公开、无需登录、允许自动访问的接口/页面；不用 Selenium 绕过 WAF；CCMN 历史 AJAX 需登录，未使用。
-7. 非交易日：取最近交易日/页面数据并保留 `data_date`，`date` 仍为运行日。
-8. CDN 依赖：Chart.js 4.4.7（jsdelivr）、SheetJS 0.20.3（cdn.sheetjs.com）；离线打开时图表/Excel 导出不可用，数据本身静态。
-
-## 九、本地运行与调试
+## 八、本地运行与测试
 
 ```bash
-python3 scripts/fetch_price.py            # 读取旧数据 → 更新/追加当天 → 写回完整数组
-python3 scripts/fetch_price.py --dry-run  # 只打印结果不写文件
-METALCHARTS_API_KEY=xxx python3 scripts/fetch_price.py
-python3 -m http.server 8000               # 本地预览 http://127.0.0.1:8000/
+python3 -m http.server 8000        # 在项目根目录运行，打开 http://127.0.0.1:8000/
 ```
 
-输出示例：
+- 直接打开本地站点读取真实 `data/al_price.json`（3 条）；完整历史/刷新流程用合成数据站点或本地 mock GitHub API 验证。
+- 本地刷新联调：
+  1. 启动 mock GitHub API（`GITHUB_API_BASE` 指向它）；
+  2. `GITHUB_TOKEN=test GITHUB_API_BASE=http://127.0.0.1:9900 RAW_BASE=http://127.0.0.1:9900/raw ALLOWED_ORIGINS=http://127.0.0.1:8124 COOLDOWN_SECONDS=5 PORT=8787 node server/node-proxy.mjs`；
+  3. 打开 `http://127.0.0.1:8124/?api=http://127.0.0.1:8787`。
+- 测试报告、4 个视口（1920×1080、1366×768、390×844、360×800）截图见 `docs/`。
 
-```
-[OK] SHFE 沪铝期货: 17830.0 元/吨 数据日期 2026-12-30
-[OK] CCMN 长江现货 A00铝: 17850.0 元/吨 数据日期 2026-12-31
-[FAIL] MetalCharts 铝基准价: METALCHARTS_API_KEY 未配置（GitHub Secrets 未设置），跳过备援
-[SUMMARY] 2026-12-31 自动来源 3 个；写入 3 条（新增 2，更新 1）；状态分布 {'ok': 2, 'failed': 1}；历史记录 1 → 3 条（永久保留，不自动删除）
-```
+## 九、验收与测试摘要
 
-## 十、验收对照
+- 桌面端全流程自动化 50/50 项通过（看板、人工增删改查、趋势、历史筛选/排序/分页/详情、当前与全部 CSV/Excel、趋势图 PNG、看板 PNG、备份恢复、无 JS 错误）。
+- 立即刷新端到端 29/29 项通过（真实 POST 触发 dispatch、服务端 Token、运行中禁用/409 不重复、重载恢复、完成自动更新、失败保留旧数据、Token 不泄露）。
+- 四个视口 × 三标签：无横向溢出、无元素重叠、可见按钮/链接点击区全部 ≥44px、手机端卡片布局、触摸提示正常。
+- 真实数据哈希与改造前备份一致，未被本轮修改。
 
-- Actions 按 `0 9 * * 1-5` / `0 13 * * 1-5` 定时运行并自动提交 `data/al_price.json`；每次只新增/更新当天记录，历史保留（Actions 日志 `git diff HEAD~1 -- data/al_price.json` 可查看）。
-- Pages 打开可见：KPI、7/30/90 天趋势图、同口径多来源对比图、基差图、来源柱状图、状态分布、历史表、手工录入区（表+图+localStorage+下载 JSON/导出 CSV）。
-- 筛选（品种/类别/日期/市场多选/来源多选）联动表格与全部图表。
-- 导出：当前筛选 CSV（UTF-8 BOM）、当前筛选 Excel（多 sheet）、全量历史 CSV/Excel、手工录入 CSV/JSON、每图 PNG。
-- 页面明确标注来源与口径，不把期货价标成衢州元立钢厂采购价；不接任何推送通知。
+## 十、系统边界
+
+- 不接入推送通知；不自动抓取 Mysteel 或小程序；不伪造价格。
+- 纯静态站点不能直接写仓库或跨设备同步；跨设备保存按“导出 JSON → 提交仓库”执行。
+- 未部署公网代理前，「立即刷新」保持“未启用”提示；GitHub Actions 仍可按定时/手动方式正常抓取。
+- 若来源页面改版，适配器如实记 `failed/stale`，不编造价格；可在“人工补录”手工记录。
