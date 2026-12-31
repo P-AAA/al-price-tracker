@@ -1,4 +1,4 @@
-name: Fetch Aluminum Price
+name: Fetch Aluminum Prices
 
 on:
   schedule:
@@ -10,6 +10,8 @@ on:
   push:
     paths:
       - "scripts/fetch_price.py"
+      - "adapters/**"
+      - "config/sources.json"
       - ".github/workflows/fetch-price.yml"
 
 permissions:
@@ -33,8 +35,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: "Fetch SHFE aluminum price (fallback: MetalCharts)"
+      - name: Fetch multi-source aluminum prices
         env:
+          # 可选：MetalCharts 备援 API key（在仓库 Settings → Secrets and variables → Actions 中配置）
           METALCHARTS_API_KEY: ${{ secrets.METALCHARTS_API_KEY }}
         run: python scripts/fetch_price.py
 
@@ -46,7 +49,11 @@ jobs:
           if git diff --cached --quiet; then
             echo "data/al_price.json 无变化，跳过提交"
           else
-            git commit -m "chore(data): update aluminum price $(TZ=Asia/Shanghai date +%Y-%m-%d\ %H:%M)"
+            git commit -m "chore(data): update aluminum prices $(TZ=Asia/Shanghai date +%Y-%m-%d\ %H:%M)"
+            echo "===== 本次提交变更（应只新增或更新当天记录，历史记录不被覆盖） ====="
+            git show --stat --oneline HEAD
+            git diff HEAD~1 -- data/al_price.json | head -80 || true
             git pull --rebase --autostash origin main
             git push origin HEAD:main
+            echo "PUSHED=true" >> "$GITHUB_ENV"
           fi
