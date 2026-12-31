@@ -1,4 +1,4 @@
-# R2 payload apply trigger 3
+# R2 payload diagnostic trigger
 name: Apply R2 Payload
 
 on:
@@ -10,47 +10,41 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: fetch-aluminum-price
-  cancel-in-progress: false
-
 jobs:
-  apply:
+  diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Pull latest main
+      - name: Probe download and write public report
         run: |
-          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase origin main || true
-
-      - name: Download and apply R2 payload
-        run: |
-          set -euo pipefail
-          for i in 1 2 3; do
-            if curl -fsSL --retry 3 --max-time 90 "https://envs.sh/Q3iH8uzG.zip" -o /tmp/r2_payload.zip; then break; fi
-            sleep 5
-          done
-          test -s /tmp/r2_payload.zip
-          unzip -oq /tmp/r2_payload.zip -d /tmp/r2_payload
-          cp -a /tmp/r2_payload/. ./
-          git add -A
-          git rm -q .github/workflows/apply-r2.yml
-          if git diff --cached --quiet; then
-            echo "no changes to apply"
-            exit 0
-          fi
-          git commit -m "feat(r2): visual contrast, multi-source compare trend, real SHFE history backfill and reports"
-          for i in 1 2 3; do
-            git pull --rebase --autostash origin main || true
-            if git push origin HEAD:main; then exit 0; fi
-            sleep 5
-          done
-          exit 1
+          OUT=/tmp/r2_diag.txt
+          {
+            echo "date: $(date -u +%FT%TZ)"
+            echo "--- curl headers ---"
+            curl -sSIL --max-time 30 "https://envs.sh/Q3iH8uzG.zip" 2>&1 | head -40 || true
+            echo "--- curl download ---"
+            code=$(curl -sSL --max-time 60 -o /tmp/r2_payload.zip -w '%{http_code} %{size_download}' "https://envs.sh/Q3iH8uzG.zip" 2>&1) || true
+            echo "curl_result=$code"
+            ls -l /tmp/r2_payload.zip 2>&1 || true
+            file /tmp/r2_payload.zip 2>&1 || true
+            echo "--- unzip list ---"
+            unzip -l /tmp/r2_payload.zip 2>&1 | head -40 || true
+            echo "--- git status ---"
+            git status --short 2>&1 || true
+            echo "--- git branch ---"
+            git branch -vv 2>&1 || true
+            echo "--- git remote ---"
+            git remote -v 2>&1 || true
+          } > "$OUT" 2>&1
+          cp "$OUT" r2_diag.txt
+          git pull --rebase --autostash origin main || true
+          git add r2_diag.txt
+          git commit -m "chore: record R2 diagnostic report" || true
+          git push origin HEAD:main || true
