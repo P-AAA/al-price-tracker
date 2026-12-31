@@ -1,20 +1,20 @@
 {
-  "date": "2026-12-31",
-  "trigger": "ui",
-  "run_id": "52945166840",
-  "run_url": "https://github.com/P-AAA/al-price-tracker/actions/runs/52945166840",
-  "started_at": "2026-12-31T18:07:31+08:00",
-  "finished_at": "2026-12-31T18:07:34+08:00",
+  "date": "2027-01-01",
+  "trigger": "schedule",
+  "run_id": "53004099441",
+  "run_url": "https://github.com/P-AAA/al-price-tracker/actions/runs/53004099441",
+  "started_at": "2027-01-01T00:58:53+08:00",
+  "finished_at": "2027-01-01T00:58:56+08:00",
   "status": "partial",
   "summary": {
     "auto_sources": 3,
-    "new_records": 0,
-    "duplicate_records": 3,
+    "new_records": 3,
+    "duplicate_records": 0,
     "failed_sources": 1,
     "stale_sources": 0,
     "suspect_sources": 0,
     "ok_sources": 2,
-    "total_records": 25
+    "total_records": 28
   },
   "sources": [
     {
