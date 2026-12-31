@@ -567,7 +567,7 @@
     "change": -40.0,
     "unit": "元/吨",
     "currency": "CNY",
-    "fetched_at": "2026-12-31T17:26:47+08:00",
+    "fetched_at": "2026-12-31T18:07:31+08:00",
     "status": "ok",
     "note": "沪铝主力合约 al2703 结算价",
     "price_field": "SETTLEMENTPRICE",
@@ -592,7 +592,7 @@
     "change": -350.0,
     "unit": "元/吨",
     "currency": "CNY",
-    "fetched_at": "2026-12-31T17:26:47+08:00",
+    "fetched_at": "2026-12-31T18:07:31+08:00",
     "status": "ok",
     "note": "长江现货 A00铝 公开页面挂牌区间价（页面只显示日期 12-31，未提供具体时分）",
     "price_field": "今日均价"
@@ -615,7 +615,7 @@
     "change": null,
     "unit": "USD/吨",
     "currency": "USD",
-    "fetched_at": "2026-12-31T17:26:47+08:00",
+    "fetched_at": "2026-12-31T18:07:31+08:00",
     "status": "failed",
     "note": "抓取失败且无历史有效数据，不伪造价格；原因：METALCHARTS_API_KEY 未配置（GitHub Secrets 未设置），跳过备援"
   }
