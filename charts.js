@@ -41,7 +41,7 @@
     var a = avgOf(r);
     return a !== null && a > 0;
   }
-  function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"]'/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
 
   /* 构造同一 品种+类别 下的多来源曲线；不同类别绝不合并 */
   function buildSeries(records, opts) {
