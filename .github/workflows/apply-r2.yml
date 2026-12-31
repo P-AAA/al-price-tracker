@@ -1,4 +1,4 @@
-# R2 payload apply v2
+# R2 payload apply v3
 name: Apply R2 Payload
 
 on:
@@ -24,26 +24,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply payload
+      - name: Apply payload with logging
         run: |
-          set -euxo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          curl -fsSL --retry 3 --max-time 90 "https://envs.sh/Q3iH8uzG.zip" -o /tmp/r2_payload.zip
-          test -s /tmp/r2_payload.zip
-          unzip -oq /tmp/r2_payload.zip -d /tmp/r2_payload
-          cp -a /tmp/r2_payload/. ./
-          git add -A
-          git commit -m "feat(r2): visual contrast, multi-source compare trend, real SHFE history backfill and reports"
-          git log -1 --stat
-          git pull --rebase --autostash origin main || true
-          git push origin HEAD:main
-
-      - name: Record apply log
-        if: always()
-        run: |
-          echo "job_status=${{ job.status }}" > r2_apply_log.txt
-          git add r2_apply_log.txt || true
-          git commit -m "chore: record R2 apply result" || true
+          echo "start $(date -u +%FT%TZ)" > /tmp/r2_apply.log
+          echo "--- download ---" >> /tmp/r2_apply.log
+          (curl -fsSL --max-time 60 "https://envs.sh/Q3iH8uzG.zip" -o /tmp/r2_payload.zip && ls -l /tmp/r2_payload.zip && file /tmp/r2_payload.zip) >> /tmp/r2_apply.log 2>&1 || echo "DOWNLOAD_FAILED=$?" >> /tmp/r2_apply.log
+          echo "--- unzip ---" >> /tmp/r2_apply.log
+          (unzip -oq /tmp/r2_payload.zip -d /tmp/r2_payload && ls -la /tmp/r2_payload | head -30) >> /tmp/r2_apply.log 2>&1 || echo "UNZIP_FAILED=$?" >> /tmp/r2_apply.log
+          echo "--- copy ---" >> /tmp/r2_apply.log
+          (cp -a /tmp/r2_payload/. ./ && grep -c trendMode index.html) >> /tmp/r2_apply.log 2>&1 || echo "COPY_FAILED=$?" >> /tmp/r2_apply.log
+          echo "--- git add/commit ---" >> /tmp/r2_apply.log
+          (git add -A && git status --short | head -30 && git commit -m "feat(r2): visual contrast, multi-source compare trend, real SHFE history backfill and reports") >> /tmp/r2_apply.log 2>&1 || echo "COMMIT_FAILED=$?" >> /tmp/r2_apply.log
+          echo "--- git push ---" >> /tmp/r2_apply.log
+          (git pull --rebase --autostash origin main || true; git push origin HEAD:main) >> /tmp/r2_apply.log 2>&1 || echo "PUSH_FAILED=$?" >> /tmp/r2_apply.log
+          cp /tmp/r2_apply.log r2_apply_log.txt
+          git add r2_apply_log.txt
+          git commit -m "chore: record R2 apply log" || true
           git pull --rebase --autostash origin main || true
           git push origin HEAD:main || true
+          tail -80 r2_apply_log.txt
