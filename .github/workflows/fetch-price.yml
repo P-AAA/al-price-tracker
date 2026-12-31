@@ -1,0 +1,62 @@
+name: Fetch Aluminum Price
+
+on:
+  schedule:
+    # 北京时间 17:00（UTC 09:00），周一至周五
+    - cron: "0 9 * * 1-5"
+    # 兜底运行：北京时间 21:00（UTC 13:00），周一至周五
+    - cron: "0 13 * * 1-5"
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/fetch_price.py"
+      - ".github/workflows/fetch-price.yml"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: fetch-aluminum-price
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "Fetch SHFE aluminum price (fallback: MetalCharts)"
+        env:
+          METALCHARTS_API_KEY: ${{ secrets.METALCHARTS_API_KEY }}
+        run: python scripts/fetch_price.py
+
+      - name: Commit updated data/al_price.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/al_price.json
+          if git diff --cached --quiet; then
+            echo "data/al_price.json 无变化，跳过提交"
+          else
+            git commit -m "chore(data): update aluminum price $(TZ=Asia/Shanghai date +%Y-%m-%d\ %H:%M)"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+            echo "PUSHED=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Trigger GitHub Pages redeploy
+        if: env.PUSHED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # GITHUB_TOKEN 推送的 commit 不会自动触发其他 workflow，这里显式触发 Pages 部署
+          gh workflow run deploy-pages.yml --ref main || echo "触发 Pages 部署失败，可稍后手动运行 Deploy GitHub Pages workflow"
