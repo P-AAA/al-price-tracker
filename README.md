@@ -15,7 +15,6 @@
 ```
 /
 ├── .github/workflows/fetch-price.yml    # 定时抓取 + 自动提交
-├── .github/workflows/deploy-pages.yml   # GitHub Pages 部署
 ├── scripts/fetch_price.py               # 抓取脚本（仅 Python 标准库）
 ├── data/al_price.json                   # 沪铝期货价格记录（最近 90 天）
 ├── data/manual_prices.json              # 人工录入价格（Mysteel 等）
@@ -93,7 +92,7 @@
 - 系统 **不自动抓取 Mysteel**，不请求任何 Mysteel 页面。
 - 页面底部“手工录入”区可填写：日期、类别（衢州元立插边板 / 废铝回收价 / 其他人工价格）、品名规格、价格、单位、备注。
 - 数据先保存到浏览器本地 `localStorage`（键 `al_manual_prices_v1`），并与仓库的 `data/manual_prices.json` 合并后在 **独立表格** 展示，与沪铝期货价完全分开。
-- GitHub Pages 是纯静态托管，网页本身无法直接改写仓库文件。页面的 **“导出 manual_prices.json”** 按钮会把合并后的数据下载为 `manual_prices.json`；把它替换仓库里的 `data/manual_prices.json` 并提交（网页端 GitHub 上传或本地 git 提交均可），所有访客即可看到。提交后 `deploy-pages.yml` 会自动重新部署。
+- GitHub Pages 是纯静态托管，网页本身无法直接改写仓库文件。页面的 **“导出 manual_prices.json”** 按钮会把合并后的数据下载为 `manual_prices.json`；把它替换仓库里的 `data/manual_prices.json` 并提交（网页端 GitHub 上传或本地 git 提交均可），所有访客即可看到。提交后 GitHub Pages 会自动重新发布。
 
 `data/manual_prices.json` 字段：
 
@@ -178,9 +177,9 @@
 | `workflow_dispatch` | 支持在 GitHub Actions 页面手动触发 |
 | `push`（`scripts/fetch_price.py` 或本 workflow 变更时） | 代码更新后自动跑一次验证 |
 
-流程：checkout → Python 3.12 → 运行 `scripts/fetch_price.py`（注入 `METALCHARTS_API_KEY`）→ 若 `data/al_price.json` 有变化则 commit 并 push 到 `main` → 触发 `deploy-pages.yml` 重新部署页面（GitHub 规定 `GITHUB_TOKEN` 推送的提交不会自动触发其他 workflow，所以这里用 `gh workflow run` 显式触发）。
+流程：checkout → Python 3.12 → 运行 `scripts/fetch_price.py`（注入 `METALCHARTS_API_KEY`）→ 若 `data/al_price.json` 有变化则 commit 并 push 到 `main`。
 
-所需权限已写在 workflow 中：`contents: write`（提交数据）、`actions: write`（触发 Pages 部署）。
+所需权限已写在 workflow 中：`contents: write`（提交数据）。页面采用 GitHub Pages 的 **分支部署（main / root）**，Actions 提交到 `main` 后 Pages 会自动重新发布，无需额外部署 workflow。
 
 > 注意：GitHub Actions 的 `schedule` 在仓库 60 天无提交活动时可能被自动暂停；如遇暂停，在 Actions 页面重新启用或手动触发一次即可。
 
@@ -188,18 +187,20 @@
 
 1. 打开仓库 → **Actions** 标签页。
 2. 左侧选择 **Fetch Aluminum Price** → 点击右上角 **Run workflow** → 选择 `main` 分支 → **Run workflow**。
-3. 等待任务变绿，仓库 `data/al_price.json` 会出现一次新提交；随后 **Deploy GitHub Pages** 会自动运行并更新页面。
+3. 等待任务变绿，仓库 `data/al_price.json` 会出现一次新提交，页面数据随之更新。
 
 ---
 
 ## 五、如何开启 GitHub Pages
 
-本仓库已包含 `.github/workflows/deploy-pages.yml`，使用 GitHub Actions 官方部署方式：
+仓库已包含静态页面 `index.html + app.js` 与 `data/` 数据文件，采用 **Deploy from a branch（分支部署）**，无需额外的 Pages 部署 workflow：
 
-1. 打开仓库 → **Settings** → **Pages**。
-2. **Build and deployment → Source** 选择 **GitHub Actions**（若使用 `actions/configure-pages@v5` 且 `enablement: true`，首次运行部署 workflow 时会自动开启；也可手动在此选择）。
-3. 保存后打开 **Actions → Deploy GitHub Pages → Run workflow**（或向 `main` 推送任意提交）。
-4. 部署完成后访问：<https://p-aaa.github.io/al-price-tracker/>。
+1. 打开仓库 → **Settings** → **Pages**（<https://github.com/P-AAA/al-price-tracker/settings/pages>）。
+2. **Build and deployment → Source** 选择 **Deploy from a branch**。
+3. **Branch** 选择 `main`，目录选择 `/ (root)`，点击 **Save**。
+4. 等待约 1 分钟，访问：<https://p-aaa.github.io/al-price-tracker/>。
+
+> 说明：GitHub 的 `GITHUB_TOKEN` 无法通过 API 自动创建用户仓库的 Pages 站点（会报 `Resource not accessible by integration`），因此首次开启需要在网页上点一次 Save；之后 `fetch-price.yml` 每次提交 `data/al_price.json`，Pages 会自动重新发布，无需再手动操作。
 
 页面为纯静态 `index.html + app.js`，通过 `fetch('./data/al_price.json')` 读取数据，无后端、无任何推送通知。
 
