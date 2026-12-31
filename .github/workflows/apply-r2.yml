@@ -1,3 +1,4 @@
+# R2 payload apply trigger 2
 name: Apply R2 Payload
 
 on:
@@ -22,7 +23,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull latest main
         run: |
