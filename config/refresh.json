@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "endpoint": "",
+  "cooldown_seconds": 60,
+  "actions_url": "https://github.com/P-AAA/al-price-tracker/actions/workflows/fetch-price.yml",
+  "note": "GitHub Pages 为纯静态站点，不能直接执行抓取。立即刷新通过 server/core.mjs（Cloudflare Worker 或 Node 代理）调用 GitHub Actions workflow_dispatch；部署代理并把地址填入 endpoint 后生效。GitHub Token 只保存在代理服务端环境变量中，不写入本文件或前端代码。"
+}

@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-31",
+  "trigger": "schedule",
+  "run_id": "",
+  "run_url": "",
+  "started_at": "2026-12-31T14:41:10+08:00",
+  "finished_at": "2026-12-31T14:41:11+08:00",
+  "status": "partial",
+  "summary": {
+    "auto_sources": 3,
+    "new_records": 0,
+    "duplicate_records": 3,
+    "failed_sources": 1,
+    "stale_sources": 0,
+    "suspect_sources": 0,
+    "ok_sources": 2,
+    "total_records": 3
+  },
+  "sources": [
+    {
+      "source_id": "shfe_al",
+      "source": "SHFE 沪铝期货",
+      "spec": "沪铝主力",
+      "category": "期货",
+      "market": "上海期货交易所",
+      "status": "ok",
+      "price_avg": 17830.0,
+      "price_low": null,
+      "price_high": null,
+      "change": -175.0,
+      "data_date": "2026-12-30",
+      "unit": "元/吨",
+      "source_url": "https://www.shfe.com.cn/data/tradedata/future/dailydata/kx20261230.dat",
+      "note": "沪铝主力合约 al2703 结算价"
+    },
+    {
+      "source_id": "ccmn_a00",
+      "source": "CCMN 长江现货 A00铝",
+      "spec": "A00铝",
+      "category": "现货",
+      "market": "长江",
+      "status": "ok",
+      "price_avg": 17850.0,
+      "price_low": 17830.0,
+      "price_high": 17870.0,
+      "change": -350.0,
+      "data_date": "2026-12-31",
+      "unit": "元/吨",
+      "source_url": "https://alu.ccmn.cn/",
+      "note": "长江现货 A00铝 公开页面挂牌区间价（页面只显示日期 12-31，未提供具体时分）"
+    },
+    {
+      "source_id": "metalcharts_ali",
+      "source": "MetalCharts 铝基准价",
+      "spec": "铝",
+      "category": "基准价",
+      "market": "全球",
+      "status": "failed",
+      "price_avg": null,
+      "price_low": null,
+      "price_high": null,
+      "change": null,
+      "data_date": null,
+      "unit": "USD/吨",
+      "source_url": "https://metalcharts.org/",
+      "note": "抓取失败且无历史有效数据，不伪造价格；原因：METALCHARTS_API_KEY 未配置（GitHub Secrets 未设置），跳过备援"
+    }
+  ]
+}

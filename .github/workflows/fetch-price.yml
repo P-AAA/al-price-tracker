@@ -7,6 +7,12 @@ on:
     # 兜底运行：北京时间 21:00（UTC 13:00），周一至周五
     - cron: "0 13 * * 1-5"
   workflow_dispatch:
+    inputs:
+      trigger:
+        description: "触发来源（由看板立即刷新或人工手动触发，默认 manual）"
+        required: false
+        default: "manual"
+        type: string
   push:
     paths:
       - "scripts/fetch_price.py"
@@ -24,6 +30,7 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,20 +46,25 @@ jobs:
         env:
           # 可选：MetalCharts 备援 API key（在仓库 Settings → Secrets and variables → Actions 中配置）
           METALCHARTS_API_KEY: ${{ secrets.METALCHARTS_API_KEY }}
+          # 记录本次触发方式：schedule / manual / ui
+          FETCH_TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || (inputs.trigger || 'manual') }}
         run: python scripts/fetch_price.py
 
-      - name: Commit updated data/al_price.json
+      - name: Commit updated data files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/al_price.json
+          git add data/al_price.json data/last_run.json
           if git diff --cached --quiet; then
-            echo "data/al_price.json 无变化，跳过提交"
+            echo "data 文件无变化，跳过提交"
           else
             git commit -m "chore(data): update aluminum prices $(TZ=Asia/Shanghai date +%Y-%m-%d\ %H:%M)"
             echo "===== 本次提交变更（应只新增或更新当天记录，历史记录不被覆盖） ====="
             git show --stat --oneline HEAD
-            git diff HEAD~1 -- data/al_price.json | head -80 || true
+            echo "----- data/al_price.json diff -----"
+            git diff HEAD~1 -- data/al_price.json | head -120 || true
+            echo "----- data/last_run.json -----"
+            cat data/last_run.json || true
             git pull --rebase --autostash origin main
             git push origin HEAD:main
             echo "PUSHED=true" >> "$GITHUB_ENV"
