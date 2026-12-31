@@ -1,477 +1,384 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓取沪铝期货价格并追加到 data/al_price.json。
+"""铝价多来源定时抓取脚本（读取 config/sources.json，按 enabled + priority 依次调用适配器）。
 
-主源：上海期货交易所（SHFE）官方行情数据 .dat JSON 接口（沪铝 al，取主力合约结算价）。
-备援：MetalCharts 免费 API（symbol=ALI，需 GitHub Secrets 中的 METALCHARTS_API_KEY）。
-仅使用 Python 标准库，不依赖第三方包，不绕过任何 WAF / 登录 / 反爬限制。
+设计要点：
+- 数据来源全部配置化：config/sources.json 管理来源，adapters/ 下每个来源一个适配器。
+- 单一来源失败不影响其他来源；每个来源都会写入一条当天记录（ok / suspect / stale / failed）。
+- 防呆：
+  1) 新价相对同来源上一条有效价（status=ok）偏离超过 ±15% → suspect，且不覆盖上一条有效值；
+  2) 某来源抓取失败但存在历史有效记录 → 沿用上一条有效数据并标 stale；从未成功过 → failed（价格为 null，不伪造）；
+  3) 同一天、同 spec、同 category 的不同来源现货均价差异超过阈值 → suspect，提醒人工核对。
+- 持久化：
+  * 读取已有 data/al_price.json → 按 date+spec+category+market+source 判断更新或追加 → 写回完整数组；
+  * 默认永久保留历史记录，不自动删除任何旧记录（config.settings.retention_days=0）；
+  * 同一天重复运行只更新当天对应记录，不产生重复；历史日期记录原样保留。
+- 仅使用 Python 标准库，不使用 Selenium，不绕过 WAF / 登录 / 验证码。
 """
-
 from __future__ import annotations
 
+import argparse
+import datetime as _dt
+import importlib
 import json
 import os
 import sys
 import tempfile
-import urllib.error
-import urllib.request
-from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# 配置
-# ---------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from adapters.common import AdapterError, BEIJING_TZ, beijing_today, iso_now, num  # noqa: E402
+
+CONFIG_FILE = ROOT / "config" / "sources.json"
 DATA_FILE = ROOT / "data" / "al_price.json"
 
-# SHFE 官方日行情 JSON 端点（已验证可用，返回 application/json）。
-# 可通过环境变量 SHFE_KX_BASE_URL 覆盖为镜像/自建代理地址（同样返回同结构 JSON）。
-SHFE_KX_BASE_URL = os.environ.get(
-    "SHFE_KX_BASE_URL", "https://www.shfe.com.cn/data/tradedata/future/dailydata"
-).rstrip("/")
-SHFE_MAX_LOOKBACK_DAYS = int(os.environ.get("SHFE_LOOKBACK_DAYS", "12"))
-
-# MetalCharts 免费 API：铝 symbol=ALI。未配置 key 时跳过备援。
-METALCHARTS_URL = os.environ.get(
-    "METALCHARTS_URL", "https://api.metalcharts.org/v1/prices?symbols=ALI"
-)
-METALCHARTS_SYMBOL = "ALI"
-
-DEVIATION_THRESHOLD = 0.15  # 相对前一日有效价格偏离超过 ±15% 标记 suspect
-RETENTION_DAYS = 90  # 保留最近 90 天
-HTTP_TIMEOUT = 25
-
-BJ_TZ = timezone(timedelta(hours=8))
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-    ),
-    "Referer": "https://www.shfe.com.cn/",
-    "Accept": "application/json,text/plain,*/*",
-}
+CATEGORY_ORDER = {"期货": 1, "现货": 2, "基准价": 3, "废铝": 4, "钢厂采购价": 5, "其他": 9}
+PRICE_FIELDS = ("price", "price_low", "price_high", "price_avg", "change")
 
 
-# ---------------------------------------------------------------------------
-# 工具函数
-# ---------------------------------------------------------------------------
-def to_float(value) -> float | None:
-    """把 SHFE 返回的字符串/数字安全转为 float，空串或非法值返回 None。"""
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip().replace(",", "")
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        return None
-
-
-def http_get_json(url: str, headers: dict | None = None, timeout: int = HTTP_TIMEOUT):
-    """GET 一个 JSON 端点，返回 (parsed_json | None, error_message | None)。"""
-    req = urllib.request.Request(url, headers=headers or HEADERS, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read(8 * 1024 * 1024)
-            charset = resp.headers.get_content_charset() or "utf-8"
-            text = raw.decode(charset, errors="replace")
-    except urllib.error.HTTPError as exc:
-        return None, f"HTTP {exc.code}"
-    except urllib.error.URLError as exc:
-        return None, f"URLError: {exc.reason}"
-    except TimeoutError:
-        return None, "Timeout"
-    except Exception as exc:  # noqa: BLE001 - 网络层兜底，记录失败原因
-        return None, f"{type(exc).__name__}: {exc}"
-
-    try:
-        return json.loads(text), None
-    except json.JSONDecodeError:
-        preview = text.strip()[:80].replace("\n", " ")
-        return None, f"Not JSON: {preview}"
-
-
-# ---------------------------------------------------------------------------
-# 数据源 1：SHFE 官方行情
-# ---------------------------------------------------------------------------
-def parse_shfe_payload(payload: dict, url: str, requested_date: str):
-    """从 SHFE kx .dat JSON 中提取沪铝主力合约的结算价/收盘价。
-
-    SHFE 字段（o_curinstrument 数组内每条合约）：
-      PRODUCTGROUPID  品种代码，铝为 "al"
-      PRODUCTID       品种标识，铝为 "al_f"
-      DELIVERYMONTH   交割月份，如 "2703"；"小计" 行为汇总行需排除
-      OPENINTEREST    持仓量
-      VOLUME          成交量
-      SETTLEMENTPRICE 结算价（元/吨），收盘后才有值
-      CLOSEPRICE      收盘价（元/吨），收盘后才有值
-      PRESETTLEMENTPRICE 昨结算价
-      report_date     行情日期 YYYYMMDD
-    """
-    if not isinstance(payload, dict):
-        return None, "payload is not a JSON object"
-
-    rows = payload.get("o_curinstrument")
-    if not isinstance(rows, list):
-        return None, "missing o_curinstrument"
-
-    candidates = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if str(row.get("PRODUCTGROUPID", "")).lower() != "al":
-            continue
-        if str(row.get("PRODUCTID", "")).lower() != "al_f":
-            continue
-        month = str(row.get("DELIVERYMONTH", "")).strip()
-        if not month.isdigit() or len(month) != 4:  # 排除“小计”等汇总行
-            continue
-
-        settlement = to_float(row.get("SETTLEMENTPRICE"))
-        close = to_float(row.get("CLOSEPRICE"))
-        if settlement and settlement > 0:
-            price, price_field = settlement, "SETTLEMENTPRICE"
-        elif close and close > 0:
-            price, price_field = close, "CLOSEPRICE"
-        else:
-            continue  # 盘中快照：尚未产生结算价/收盘价
-
-        candidates.append(
-            {
-                "contract": f"al{month}",
-                "price": price,
-                "price_field": price_field,
-                "open_interest": to_float(row.get("OPENINTEREST")) or 0.0,
-                "volume": to_float(row.get("VOLUME")) or 0.0,
-            }
-        )
-
-    if not candidates:
-        return None, "al contracts have no settlement/close price yet"
-
-    # 主力合约：持仓量最大；持仓量相同则取成交量最大
-    main = max(candidates, key=lambda c: (c["open_interest"], c["volume"], c["contract"]))
-
-    raw_date = str(payload.get("report_date") or requested_date).strip()
-    try:
-        data_date = datetime.strptime(raw_date[:8], "%Y%m%d").date().isoformat()
-    except ValueError:
-        data_date = requested_date
-
-    return (
-        {
-            "price": round(main["price"], 2),
-            "source": "SHFE",
-            "source_url": url,
-            "contract": main["contract"],
-            "data_date": data_date,
-            "price_field": main["price_field"],
-            "open_interest": main["open_interest"],
-            "volume": main["volume"],
-            "currency": "CNY",
-            "unit": "元/吨",
-            "data_update_time": str(payload.get("update_date") or ""),
-        },
-        None,
-    )
-
-
-def fetch_shfe(today: date):
-    """从今天往前找最近一个有结算价/收盘价的 SHFE 交易日。"""
-    errors = []
-    for offset in range(0, SHFE_MAX_LOOKBACK_DAYS + 1):
-        day = today - timedelta(days=offset)
-        if day.weekday() >= 5:  # 周六、周日不请求
-            continue
-        ymd = day.strftime("%Y%m%d")
-        url = f"{SHFE_KX_BASE_URL}/kx{ymd}.dat"
-        payload, err = http_get_json(url)
-        if err:
-            errors.append(f"{ymd}: {err}")
-            continue
-        result, perr = parse_shfe_payload(payload, url, day.isoformat())
-        if perr:
-            errors.append(f"{ymd}: {perr}")
-            continue
-        return result, errors
-    return None, errors
-
-
-# ---------------------------------------------------------------------------
-# 数据源 2：MetalCharts（备援，需要 API Key）
-# ---------------------------------------------------------------------------
-def fetch_metalcharts():
-    """调用 MetalCharts /v1/prices?symbols=ALI，返回标准候选字典或 (None, 原因)。"""
-    api_key = (os.environ.get("METALCHARTS_API_KEY") or "").strip()
-    if not api_key:
-        return None, "METALCHARTS_API_KEY not configured"
-
-    headers = dict(HEADERS)
-    headers["Authorization"] = f"Bearer {api_key}"
-    headers["Referer"] = "https://metalcharts.org/"
-    payload, err = http_get_json(METALCHARTS_URL, headers=headers)
-    if err:
-        return None, err
-    if not isinstance(payload, dict):
-        return None, "payload is not a JSON object"
-    if payload.get("success") is False:
-        return None, f"success=false: {str(payload.get('error') or payload.get('message') or '')[:120]}"
-
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        return None, "missing data object"
-    row = data.get(METALCHARTS_SYMBOL)
-    if not isinstance(row, dict):
-        return None, f"symbol {METALCHARTS_SYMBOL} not present"
-
-    price = to_float(row.get("price"))
-    if price is None or price <= 0:
-        return None, "invalid ALI price"
-
-    ts = str(row.get("timestamp") or payload.get("timestamp") or "")
-    data_date = None
-    if ts:
-        try:
-            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            data_date = dt.astimezone(BJ_TZ).date().isoformat()
-        except ValueError:
-            data_date = ts[:10] if len(ts) >= 10 else None
-
-    return (
-        {
-            "price": round(price, 2),
-            "source": "MetalCharts",
-            "source_url": METALCHARTS_URL,
-            "contract": METALCHARTS_SYMBOL,
-            "data_date": data_date,
-            "price_field": "price",
-            "open_interest": None,
-            "volume": None,
-            "currency": str(payload.get("currency") or row.get("currency") or "USD"),
-            "unit": str(row.get("unit") or payload.get("unit") or "mt"),
-            "data_update_time": ts,
-        },
-        None,
-    )
-
-
-# ---------------------------------------------------------------------------
-# 记录合并 / 防呆
-# ---------------------------------------------------------------------------
-def load_records(path: Path) -> list[dict]:
+def load_json(path: Path, default):
     if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8").strip()
+        return default
+    text = path.read_text(encoding="utf-8-sig").strip()
     if not text:
-        return []
-    data = json.loads(text)
-    if isinstance(data, dict):  # 兼容 {"records": [...]} 结构
-        data = data.get("records", [])
-    if not isinstance(data, list):
-        raise ValueError("al_price.json must be a JSON array")
-    return [r for r in data if isinstance(r, dict)]
+        return default
+    return json.loads(text)
 
 
-def is_valid_record(rec: dict) -> bool:
-    return rec.get("status") == "ok" and to_float(rec.get("price")) not in (None, 0)
+def atomic_write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
-def currency_unit(rec: dict) -> tuple[str, str]:
-    return str(rec.get("currency") or "CNY"), str(rec.get("unit") or "元/吨")
+def record_key(rec: dict) -> tuple:
+    """唯一键：date + spec + category + market + source（与补充要求一致）。"""
+    return (
+        str(rec.get("date") or ""),
+        str(rec.get("spec") or ""),
+        str(rec.get("category") or ""),
+        str(rec.get("market") or ""),
+        str(rec.get("source") or ""),
+    )
 
 
-def check_deviation(candidate: dict, last_valid: dict | None):
-    """返回 (是否 suspect, 偏离比例或 None, 说明或 None)。"""
-    if not last_valid:
-        return False, None, None
-    prev_price = to_float(last_valid.get("price"))
-    if not prev_price or prev_price <= 0:
-        return False, None, None
-    if currency_unit(candidate) != currency_unit(last_valid):
-        return (
-            False,
-            None,
-            f"币种/单位与上一有效值不同（{currency_unit(last_valid)} → {currency_unit(candidate)}），跳过 ±15% 偏离检查",
-        )
-    ratio = (candidate["price"] - prev_price) / prev_price
-    if abs(ratio) > DEVIATION_THRESHOLD:
-        return (
-            True,
-            ratio,
-            f"价格 {candidate['price']} 相对上一有效价 {prev_price} 偏离 {ratio * 100:+.2f}%，超过 ±15% 阈值，标记 suspect",
-        )
-    return False, ratio, None
+def source_priority(source: str, sources: list[dict]) -> int:
+    for s in sources:
+        if source in (s.get("name"), s.get("short_name"), s.get("id")):
+            return int(s.get("priority", 50))
+    return 50
 
 
-def build_record(candidate: dict, today_iso: str, fetched_at: str, last_valid: dict | None, errors: list[str]):
-    status = "ok"
-    note_parts = []
+def normalize_legacy(rec: dict, sources: list[dict]) -> dict:
+    """兼容旧版单源记录：补齐 spec/category/market/source_id 等字段（已有字段不覆盖）。"""
+    if not isinstance(rec, dict):
+        return rec
+    out = dict(rec)
+    source = str(out.get("source") or "")
+    matched = None
+    for s in sources:
+        if source in (s.get("name"), s.get("short_name"), s.get("id")):
+            matched = s
+            break
+    if matched:
+        out["source_id"] = matched.get("id")
+        if matched.get("type") == "auto":
+            out["source"] = matched.get("name")  # 旧版 "SHFE" 等别名统一为配置中的来源名
+            out.setdefault("spec", matched.get("spec"))
+            out.setdefault("category", matched.get("category"))
+            out.setdefault("market", matched.get("market"))
+            out.setdefault("unit", matched.get("unit"))
+            out.setdefault("currency", matched.get("currency"))
+            out.setdefault("change", None)
+    out.setdefault("time", None)
+    out.setdefault("data_date", out.get("date"))
+    out.setdefault("price_low", None)
+    out.setdefault("price_high", None)
+    out.setdefault("price_avg", out.get("price"))
+    out.setdefault("change", None)
+    out.setdefault("contract", None)
+    out.setdefault("source_url", "")
+    out.setdefault("note", "")
+    out.setdefault("status", "ok")
+    return out
 
-    if candidate["data_date"] and candidate["data_date"] != today_iso:
-        note_parts.append(f"当日无可用行情，取最近交易日数据（数据日期 {candidate['data_date']}）")
 
-    suspect, ratio, dev_note = check_deviation(candidate, last_valid)
-    if suspect:
-        status = "suspect"
-        note_parts.append(dev_note)
-    elif dev_note:
-        note_parts.append(dev_note)
+def last_valid(records: list[dict], cfg: dict, today_str: str):
+    """同来源同口径的最近一条有效记录（status=ok，日期不晚于今天）。"""
+    key_except_date = (cfg["spec"], cfg["category"], cfg["market"], cfg["name"])
+    best = None
+    for r in records:
+        if (r.get("spec"), r.get("category"), r.get("market"), r.get("source")) != key_except_date:
+            continue
+        if r.get("status") != "ok":
+            continue
+        if num(r.get("price_avg")) is None and num(r.get("price")) is None:
+            continue
+        if str(r.get("date") or "") > today_str:
+            continue
+        if best is None or str(r.get("date") or "") >= str(best.get("date") or ""):
+            best = r
+    return best
 
-    record = {
-        "date": today_iso,
-        "data_date": candidate.get("data_date"),
-        "price": candidate["price"],
-        "currency": candidate.get("currency", "CNY"),
-        "unit": candidate.get("unit", "元/吨"),
-        "source": candidate["source"],
-        "source_url": candidate["source_url"],
-        "contract": candidate["contract"],
-        "price_field": candidate.get("price_field"),
-        "open_interest": candidate.get("open_interest"),
-        "volume": candidate.get("volume"),
+
+def price_of(rec: dict):
+    v = num(rec.get("price_avg"))
+    return v if v is not None else num(rec.get("price"))
+
+
+def build_record(cfg: dict, candidate: dict, today_str: str, fetched_at: str, status=None, note_suffix=""):
+    avg = num(candidate.get("price_avg"))
+    price = num(candidate.get("price"))
+    if avg is None and price is not None:
+        avg = price
+    if price is None and avg is not None:
+        price = avg
+    note = str(candidate.get("note") or "").strip()
+    if note_suffix:
+        note = (note + "；" if note else "") + note_suffix
+    rec = {
+        "date": today_str,
+        "time": candidate.get("time"),
+        "data_date": candidate.get("data_date") or today_str,
+        "spec": cfg["spec"],
+        "category": cfg["category"],
+        "market": cfg["market"],
+        "source": cfg["name"],
+        "source_id": cfg["id"],
+        "source_url": candidate.get("source_url") or cfg.get("homepage") or "",
+        "contract": candidate.get("contract"),
+        "price": price,
+        "price_low": candidate.get("price_low"),
+        "price_high": candidate.get("price_high"),
+        "price_avg": avg,
+        "change": num(candidate.get("change")),
+        "unit": candidate.get("unit") or cfg.get("unit"),
+        "currency": candidate.get("currency") or cfg.get("currency"),
+        "fetched_at": fetched_at,
+        "status": status or "ok",
+        "note": note,
+    }
+    for opt in ("price_field", "open_interest", "volume"):
+        if opt in candidate:
+            rec[opt] = candidate[opt]
+    return rec
+
+
+def carry_record(cfg: dict, last_ok: dict, today_str: str, fetched_at: str, reason: str, status: str):
+    """沿用上一条有效数据（stale）。source_url / 合约等都保留上一条有效记录里的可追溯信息。"""
+    return {
+        "date": today_str,
+        "time": last_ok.get("time"),
+        "data_date": last_ok.get("data_date") or last_ok.get("date"),
+        "spec": cfg["spec"],
+        "category": cfg["category"],
+        "market": cfg["market"],
+        "source": cfg["name"],
+        "source_id": cfg["id"],
+        "source_url": last_ok.get("source_url") or cfg.get("homepage") or "",
+        "contract": last_ok.get("contract"),
+        "price": last_ok.get("price"),
+        "price_low": last_ok.get("price_low"),
+        "price_high": last_ok.get("price_high"),
+        "price_avg": last_ok.get("price_avg", last_ok.get("price")),
+        "change": last_ok.get("change"),
+        "unit": last_ok.get("unit") or cfg.get("unit"),
+        "currency": last_ok.get("currency") or cfg.get("currency"),
         "fetched_at": fetched_at,
         "status": status,
-        "note": "；".join(p for p in note_parts if p),
+        "note": f"抓取失败，沿用上次有效数据（{last_ok.get('data_date') or last_ok.get('date')}）；原因：{reason}",
     }
-    if errors:
-        record["fallback_errors"] = errors[:6]
-    return record
 
 
-def build_carry_forward(last_valid: dict | None, today_iso: str, fetched_at: str, errors: list[str]) -> dict:
-    reason = "；".join(errors[-4:]) if errors else "no data source available"
-    if last_valid:
-        cur, unit = currency_unit(last_valid)
-        return {
-            "date": today_iso,
-            "data_date": last_valid.get("data_date"),
-            "price": last_valid.get("price"),
-            "currency": cur,
-            "unit": unit,
-            "source": last_valid.get("source"),
-            "source_url": last_valid.get("source_url"),
-            "contract": last_valid.get("contract"),
-            "price_field": last_valid.get("price_field"),
-            "open_interest": None,
-            "volume": None,
-            "fetched_at": fetched_at,
-            "status": "stale",
-            "note": f"主源与备援均失败，沿用上一次有效数据（{last_valid.get('data_date')}）；原因：{reason}"[:600],
-        }
+def failed_record(cfg: dict, today_str: str, fetched_at: str, reason: str):
     return {
-        "date": today_iso,
+        "date": today_str,
+        "time": None,
         "data_date": None,
+        "spec": cfg["spec"],
+        "category": cfg["category"],
+        "market": cfg["market"],
+        "source": cfg["name"],
+        "source_id": cfg["id"],
+        "source_url": cfg.get("homepage") or "",
+        "contract": None,
         "price": None,
-        "currency": "CNY",
-        "unit": "元/吨",
-        "source": "none",
-        "source_url": "",
-        "contract": "",
-        "price_field": None,
-        "open_interest": None,
-        "volume": None,
+        "price_low": None,
+        "price_high": None,
+        "price_avg": None,
+        "change": None,
+        "unit": cfg.get("unit"),
+        "currency": cfg.get("currency"),
         "fetched_at": fetched_at,
         "status": "failed",
-        "note": f"主源与备援均失败，且没有可沿用的历史有效数据；原因：{reason}"[:600],
+        "note": f"抓取失败且无历史有效数据，不伪造价格；原因：{reason}",
     }
 
 
-def prune_records(records: list[dict], today: date) -> list[dict]:
-    cutoff = (today - timedelta(days=RETENTION_DAYS - 1)).isoformat()
-    kept = [r for r in records if str(r.get("date", "")) >= cutoff]
-    kept.sort(key=lambda r: str(r.get("date", "")))
-    return kept
+def upsert(records: list[dict], rec: dict):
+    key = record_key(rec)
+    for i, old in enumerate(records):
+        if record_key(old) == key:
+            records[i] = rec
+            return "updated"
+    records.append(rec)
+    return "appended"
 
 
-def write_json_atomic(path: Path, payload) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp_name, path)
-    finally:
-        if os.path.exists(tmp_name):
-            os.remove(tmp_name)
-
-
-# ---------------------------------------------------------------------------
-# 主流程
-# ---------------------------------------------------------------------------
-def main() -> int:
-    now_bj = datetime.now(BJ_TZ)
-    today = now_bj.date()
-    today_iso = today.isoformat()
-    fetched_at = now_bj.isoformat(timespec="seconds")
-
-    try:
-        records = load_records(DATA_FILE)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[ERROR] 无法读取 {DATA_FILE}: {exc}", file=sys.stderr)
-        return 1
-
-    # 上一次有效值：按 date 排序的最近一条 status=ok 记录
-    valid_history = sorted(
-        (r for r in records if is_valid_record(r)),
-        key=lambda r: str(r.get("date", "")),
-    )
-    # 偏离检查基准：严格早于今天的最近一条有效记录（“前一日有效价格”）
-    prev_valid = next(
-        (r for r in reversed(valid_history) if str(r.get("date", "")) < today_iso), None
-    )
-    # 失败兜底沿用值：允许沿用今天稍早运行写入的有效记录
-    last_valid = next(
-        (r for r in reversed(valid_history) if str(r.get("date", "")) <= today_iso), None
-    )
-
-    attempts: list[str] = []
-    candidate = None
-
-    shfe_candidate, shfe_errors = fetch_shfe(today)
-    if shfe_candidate:
-        candidate = shfe_candidate
-    else:
-        attempts.extend(f"SHFE {e}" for e in shfe_errors[-4:])
-        mc_candidate, mc_err = fetch_metalcharts()
-        if mc_candidate:
-            candidate = mc_candidate
-            attempts.append("SHFE failed -> MetalCharts used")
-        else:
-            attempts.append(f"MetalCharts {mc_err}")
-
-    if candidate:
-        record = build_record(candidate, today_iso, fetched_at, prev_valid, attempts)
-    else:
-        record = build_carry_forward(last_valid, today_iso, fetched_at, attempts)
-
-    # 同一天重复运行：覆盖当天记录，不产生重复日期
-    records = [r for r in records if str(r.get("date")) != today_iso]
-    records.append(record)
-    records = prune_records(records, today)
-    write_json_atomic(DATA_FILE, records)
-
-    print(
-        json.dumps(
-            {
-                "date": record["date"],
-                "data_date": record["data_date"],
-                "price": record["price"],
-                "source": record["source"],
-                "contract": record["contract"],
-                "status": record["status"],
-                "note": record.get("note", ""),
-                "records_total": len(records),
-            },
-            ensure_ascii=False,
+def sort_records(records: list[dict], sources: list[dict]):
+    def key(r):
+        return (
+            str(r.get("date") or ""),
+            source_priority(str(r.get("source") or ""), sources),
+            str(r.get("source") or ""),
+            str(r.get("market") or ""),
+            str(r.get("spec") or ""),
+            str(r.get("category") or ""),
         )
-    )
+    records.sort(key=key)
+
+
+def cross_source_check(records: list[dict], today_str: str, threshold: float, sources: list[dict]):
+    """同一天、同 spec、同 category 的不同来源现货均价差异超阈值 → suspect。"""
+    groups: dict[tuple, list[dict]] = {}
+    for r in records:
+        if r.get("date") != today_str or r.get("origin") == "manual":
+            continue
+        groups.setdefault((r.get("spec"), r.get("category")), []).append(r)
+
+    for (spec, category), items in groups.items():
+        valid = [r for r in items if r.get("status") in ("ok", "suspect") and price_of(r)]
+        distinct_sources = {r.get("source") for r in valid}
+        if len(distinct_sources) < 2:
+            continue
+        vals = [(price_of(r), r) for r in valid]
+        lo = min(vals, key=lambda x: x[0])
+        hi = max(vals, key=lambda x: x[0])
+        if lo[0] <= 0:
+            continue
+        spread = (hi[0] - lo[0]) / lo[0]
+        if spread > threshold:
+            detail = (f"同日同类别多来源价差 {spread * 100:.1f}% 超过阈值 {threshold * 100:.0f}%"
+                      f"（{lo[1].get('source')} {lo[0]:g} vs {hi[1].get('source')} {hi[0]:g}），请人工核对")
+            print(f"[WARN] {today_str} {spec}/{category}: {detail}")
+            for _, r in vals:
+                if r.get("status") == "ok":
+                    r["status"] = "suspect"
+                r["note"] = (r.get("note") + "；" if r.get("note") else "") + detail
+
+
+def run(today: _dt.date, data_file: Path, dry_run: bool = False):
+    now = _dt.datetime.now(BEIJING_TZ)
+    fetched_at = iso_now(now)
+    today_str = today.isoformat()
+    cfg_all = load_json(CONFIG_FILE, {})
+    settings = cfg_all.get("settings") or {}
+    sources = [s for s in (cfg_all.get("sources") or []) if isinstance(s, dict)]
+    timeout = int(settings.get("request_timeout_sec", 25))
+    user_agent = settings.get("user_agent", "Mozilla/5.0")
+    dev_threshold = float(settings.get("deviation_threshold", 0.15))
+    cross_threshold = float(settings.get("cross_source_threshold", 0.10))
+
+    existing = load_json(data_file, [])
+    if not isinstance(existing, list):
+        raise SystemExit(f"{data_file} 不是 JSON 数组，拒绝覆盖，请先人工检查")
+    records = [normalize_legacy(r, sources) for r in existing]
+    before_count = len(records)
+
+    auto_sources = [s for s in sources if s.get("type", "auto") == "auto" and s.get("enabled", True)]
+    auto_sources.sort(key=lambda s: int(s.get("priority", 50)))
+
+    today_results = []
+    for cfg in auto_sources:
+        adapter_name = cfg.get("adapter") or ""
+        candidates = []
+        err = None
+        try:
+            if not adapter_name:
+                raise AdapterError("未配置 adapter")
+            adapter = importlib.import_module(adapter_name)
+            ctx = {"today": today, "now": now, "timeout": timeout, "user_agent": user_agent, "config": cfg_all}
+            candidates = adapter.fetch(cfg, ctx) or []
+            if not candidates:
+                raise AdapterError("适配器未返回任何数据")
+        except Exception as exc:  # noqa: BLE001
+            err = f"{type(exc).__name__}: {exc}" if not isinstance(exc, AdapterError) else str(exc)
+            candidates = []
+
+        if err:
+            print(f"[FAIL] {cfg.get('name')}: {err}")
+            prev = last_valid(records, cfg, today_str)
+            if prev:
+                rec = carry_record(cfg, prev, today_str, fetched_at, err, "stale")
+            else:
+                rec = failed_record(cfg, today_str, fetched_at, err)
+            today_results.append(rec)
+            continue
+
+        for cand in candidates:
+            prev = last_valid(records, cfg, today_str)
+            status = "ok"
+            suffix = ""
+            new_price = num(cand.get("price_avg"))
+            if new_price is None:
+                new_price = num(cand.get("price"))
+            old_price = price_of(prev) if prev else None
+            if new_price and old_price and old_price > 0:
+                deviation = abs(new_price - old_price) / old_price
+                if deviation > dev_threshold:
+                    status = "suspect"
+                    suffix = (f"相对上次有效价 {old_price:g} 偏离 {deviation * 100:.1f}% 超过 ±{dev_threshold * 100:.0f}%，"
+                              f"标记存疑且不作为后续有效基准")
+            rec = build_record(cfg, cand, today_str, fetched_at, status=status, note_suffix=suffix)
+            print(f"[{status.upper()}] {cfg.get('name')}: {rec['price_avg']} {rec['unit']} 数据日期 {rec['data_date']}")
+            today_results.append(rec)
+
+    actions = {"appended": 0, "updated": 0}
+    for rec in today_results:
+        act = upsert(records, rec)
+        actions[act] += 1
+
+    # 同 spec + 同 category 多来源价差检查（只针对当天记录）
+    cross_source_check(records, today_str, cross_threshold, sources)
+
+    sort_records(records, sources)
+
+    statuses = {}
+    for r in today_results:
+        statuses[r.get("status")] = statuses.get(r.get("status"), 0) + 1
+    print(f"[SUMMARY] {today_str} 自动来源 {len(auto_sources)} 个；写入 {len(today_results)} 条"
+          f"（新增 {actions['appended']}，更新 {actions['updated']}）；状态分布 {statuses}；"
+          f"历史记录 {before_count} → {len(records)} 条（永久保留，不自动删除）")
+
+    if dry_run:
+        print("[DRY-RUN] 未写入文件")
+        return 0
+    atomic_write_json(data_file, records)
     return 0
 
 
+def main():
+    parser = argparse.ArgumentParser(description="铝价多来源抓取脚本")
+    parser.add_argument("--dry-run", action="store_true", help="只抓取与打印结果，不写入 data/al_price.json")
+    parser.add_argument("--data-file", default=str(DATA_FILE), help="数据文件路径（默认 data/al_price.json）")
+    parser.add_argument("--date", default="", help="覆盖运行日期 YYYY-MM-DD（仅调试用）")
+    args = parser.parse_args()
+    if args.date:
+        today = _dt.date.fromisoformat(args.date)
+    else:
+        today = beijing_today()
+    return run(today, Path(args.data_file), dry_run=args.dry_run)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
