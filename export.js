@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var STATUS_TEXT = { ok: '正常', suspect: '存疑', stale: '滞后', failed: '失败' };
+  var STATUS_TEXT = { ok: '正常', suspect: '存疑', stale: '滞后', failed: '失败', success: '成功', duplicate: '重复跳过', no_data: '无数据', non_trading: '非交易日', unsupported: '不支持', limited: '受限' };
   var ORIGIN_TEXT = { auto: '自动抓取', manual: '人工补录' };
 
   function num(v) { var n = Number(v); return (v === null || v === undefined || v === '' || isNaN(n)) ? null : n; }
@@ -30,6 +30,7 @@
   var COLUMNS = [
     ['日期', 'date'], ['时间', 'time'], ['数据日期', 'data_date'], ['品种', 'spec'], ['类别', 'category'],
     ['市场', 'market'], ['来源', 'source'], ['数据类型', 'origin_text'], ['来源链接', 'source_url'], ['合约', 'contract'],
+    ['价格字段', 'price_field'], ['成交量', 'volume'], ['持仓量', 'open_interest'],
     ['价格', 'price'], ['最低价', 'price_low'], ['最高价', 'price_high'], ['均价', 'price_avg'], ['涨跌', 'change'],
     ['单位', 'unit'], ['币种', 'currency'], ['抓取时间', 'fetched_at'], ['录入时间', 'entered_at'], ['状态', 'status_text'], ['备注', 'note']
   ];
@@ -41,6 +42,7 @@
       category: nv(r.category), market: nv(r.market), source: nv(r.source),
       origin_text: ORIGIN_TEXT[r.origin] || nv(r.origin),
       source_url: nv(r.source_url), contract: nv(r.contract),
+      price_field: nv(r.price_field), volume: nv(r.volume), open_interest: nv(r.open_interest),
       price: nv(r.price), price_low: nv(r.price_low), price_high: nv(r.price_high),
       price_avg: nv(avgOf(r)), change: nv(r.change), unit: nv(r.unit), currency: nv(r.currency),
       fetched_at: nv(r.fetched_at), entered_at: nv(r.entered_at || (r.origin === 'manual' ? r.fetched_at : '')),
@@ -109,6 +111,7 @@
     var ws1 = XLSX.utils.json_to_sheet(rows, { header: headers });
     ws1['!cols'] = headers.map(function (h) {
       if (h === '来源链接' || h === '备注') return { wch: 36 };
+      if (h === '价格字段' || h === '成交量' || h === '持仓量') return { wch: 16 };
       if (h === '来源' || h === '抓取时间' || h === '录入时间') return { wch: 22 };
       return { wch: Math.max(9, Math.min(16, h.length * 2 + 2)) };
     });

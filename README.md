@@ -15,8 +15,8 @@
 从上到下：页面标题/更新时间/导出入口 → 最新价格指标卡片 → 核心价格趋势图 → 最近 10 条记录。
 
 - **不出现人工补录表单、说明或管理操作**。
-- 指标卡按实际已有来源动态展示：最新均价、涨跌（金额+百分比，涨红跌绿）、区间、数据日期、状态、合约/市场、来源链接；无有效价格显示“—”，不虚构。
-- 趋势图：7 天 / 30 天 / 90 天 / 全部历史；品种下拉、来源多选、同品种同类别内按来源分线对比；悬停或手指触摸查看日期、价格、区间、数据日期、状态、涨跌；人工补录作为独立来源参与对应曲线。
+- 指标卡按实际已有来源动态展示：最新均价、涨跌（金额+百分比，涨红跌蓝；主交互色为蓝色，不使用绿色作主装饰）、区间、数据日期、状态、合约/市场、来源链接；无有效价格显示“—”，不虚构。
+- 趋势图（R2）：7 天 / 30 天 / 90 天 / 全部历史；品种模式支持「沪铝期货」「长江 A00 铝」「铝价综合对比」。单品种模式按来源分线；综合对比模式把不同来源的实际价格放在同一张图（SHFE 蓝、CCMN 橙、MetalCharts 紫、人工青），按「来源 + 类别」独立成线，不合并不同类别均价/涨跌幅，缺失日期保持空缺、不插值。可多选/取消来源、点击图例单独隐藏曲线；悬停或手指触摸显示日期、价格、来源、类别、数据日期、状态、涨跌、合约；手机端图例自动折行。
 - 最近 10 条：桌面端表格，手机端纵向卡片（含来源/人工标识、状态、价格、涨跌）。
 - 右上角「立即刷新」与「导出」菜单；桌面端和手机端都保留明显的刷新入口。
 
@@ -38,6 +38,7 @@
 - 查看详情弹窗：全部字段，含来源链接、状态、备注、抓取/录入时间。
 - 桌面端宽表格；手机端纵向卡片列表，详情/编辑/删除按钮点击区 ≥44×44px。
 - 导出入口：导出当前筛选 CSV / Excel、导出全部历史 CSV / Excel、导出完整备份 JSON、恢复备份。
+- **历史数据补抓（R2 新增，位于本标签底部）**：选择开始/结束日期与来源，支持预检（dry-run）与开始补抓；显示任务进度、每日抓取结果、成功/失败/无数据/非交易日统计与完整性报告；补抓结果可导出 CSV / Excel。前端通过刷新代理 `POST /backfill` 触发，未部署代理时如实提示“历史补抓未启用”，可到 GitHub Actions 手动运行 `backfill-history.yml`。
 
 ---
 
@@ -96,7 +97,7 @@
 - 每次运行后写 `data/last_run.json`：`date, trigger, run_id, run_url, started_at, finished_at, status, summary{auto_sources,new_records,duplicate_records,failed_sources,stale_sources,suspect_sources,ok_sources,total_records}, sources[{source,source_id,status,note,records}]`。
 - 提交 `data/al_price.json` 与 `data/last_run.json`，并在日志打印 diff 与 `last_run.json` 便于核对。
 
-## 六、立即刷新（真实触发 workflow_dispatch）
+## 六、立即刷新与历史补抓（真实触发 workflow_dispatch）
 
 ### 架构
 1. 页面点击「立即刷新」→ 调用刷新代理 `POST /refresh`。
@@ -108,7 +109,15 @@
 **Token 安全**：GitHub Token 只存在于代理服务端环境变量，前端 `index.html / app.js / config/refresh.json` 中没有任何 Token；`/health` 与 `/refresh` 响应不返回 Token；前端只在 `localhost/127.0.0.1` 打开时允许用 `?api=http://127.0.0.1:8787` 调试覆盖代理地址。
 
 ### 当前线上状态（如实说明）
-`config/refresh.json` 的 `endpoint` 当前为空：**代理代码已实现并通过本地端到端触发测试，但尚未部署到公网**。未配置时点击「立即刷新」会显示“立即刷新未启用”，不会伪造成功、不会只重读 JSON 冒充抓取。
+`config/refresh.json` 的 `endpoint` 当前为空：**代理代码已实现并通过本地端到端触发测试，但尚未部署到公网**。未配置时点击「立即刷新」会显示“立即刷新未启用”，不会伪造成功、不会只重读 JSON 冒充抓取；「历史补抓」卡片同样如实提示未启用，并给出 GitHub Actions 入口。
+
+### 历史数据补抓（R2）
+- 脚本：`python3 scripts/backfill_history.py --start YYYY-MM-DD --end YYYY-MM-DD --sources shfe_al,ccmn_a00,metalcharts_ali [--dry-run]`。
+- SHFE：调用交易所公开日行情 `https://www.shfe.com.cn/data/tradedata/future/dailydata/kxYYYYMMDD.dat`，逐日抓取；周末直接跳过，404/无行情按非交易日跳过；优先结算价，缺失回退收盘价；只处理沪铝相关数据，按持仓量最大选择主力合约；保留 `data_date`（实际数据日期）、`date`（抓取日期）、合约、成交量、持仓量、来源链接。
+- CCMN：公开首页只有当前挂牌价，历史接口 `/shop/historyData/*` 需登录，**不支持历史补抓**；保留当前每日自动抓取，不绕过登录/验证码。
+- MetalCharts：文档提供 `/v1/history/{symbol}`（支持 range 或 start/end），当前无 `METALCHARTS_API_KEY`，标记“受限（需 API Key）”，不写入数据、不生成虚假数据。
+- 保护：补抓前先自动备份 `data/backups/al_price_before_backfill_*.json`；默认先 dry-run；同一日期/品种/类别/市场/来源沿用原去重规则，不覆盖已有有效记录，不修改 `data/manual_prices.json`；补抓记录带实际数据日期与抓取日期；与每日抓取、手动刷新共用 `concurrency: fetch-aluminum-price`，避免并发写入。
+- 报告：`docs/backfill_report.json`（正式）、`docs/backfill_dry_run.json`（预检）、`data/history_backfill.json`（页面读取的最新摘要）。
 
 ### 部署代理（只需一次）
 1. 创建 GitHub fine-grained PAT：仅选 `P-AAA/al-price-tracker`，权限 `Actions: Read and write`（`Contents: Read-only` 可选），不要发到聊天、不要提交仓库。
@@ -139,13 +148,17 @@
 ├── data/manual_prices.json        # 人工底稿
 ├── data/last_run.json             # 最近一次抓取摘要（来源状态/计数）
 ├── scripts/fetch_price.py         # 多来源抓取脚本（写 last_run.json）
+├── scripts/backfill_history.py    # 历史补抓脚本（SHFE 逐日、CCMN/MetalCharts 能力核验、备份与报告）
+├── data/history_backfill.json     # 最近一次历史补抓摘要（页面读取）
+├── data/backups/                  # 补抓前数据备份
 ├── adapters/                      # SHFE / CCMN / MetalCharts / manual 适配器
 ├── server/core.mjs                # 刷新代理核心（Cloudflare Worker 兼容）
 ├── server/node-proxy.mjs          # 本地/自有服务器 Node 代理
 ├── server/wrangler.toml           # Workers 配置
 ├── server/README.md               # 代理部署与接口说明
 ├── .github/workflows/fetch-price.yml
-├── docs/                          # 修改清单、测试报告、数据完整性核对、视口截图
+├── .github/workflows/backfill-history.yml # 历史补抓手动触发工作流（与 fetch-price 共用并发组）
+├── docs/                          # 修改清单、测试报告、数据完整性核对、补抓/差异报告、R2 视口截图
 └── README.md
 ```
 
@@ -155,7 +168,7 @@
 python3 -m http.server 8000        # 在项目根目录运行，打开 http://127.0.0.1:8000/
 ```
 
-- 直接打开本地站点读取真实 `data/al_price.json`（3 条）；完整历史/刷新流程用合成数据站点或本地 mock GitHub API 验证。
+- 直接打开本地站点读取真实 `data/al_price.json`（25 条：SHFE 23 条含 22 条真实历史补抓、CCMN 1 条、MetalCharts 1 条失败记录、人工 0 条）；完整历史/刷新流程用本地 mock GitHub API 验证。
 - 本地刷新联调：
   1. 启动 mock GitHub API（`GITHUB_API_BASE` 指向它）；
   2. `GITHUB_TOKEN=test GITHUB_API_BASE=http://127.0.0.1:9900 RAW_BASE=http://127.0.0.1:9900/raw ALLOWED_ORIGINS=http://127.0.0.1:8124 COOLDOWN_SECONDS=5 PORT=8787 node server/node-proxy.mjs`；
@@ -167,7 +180,9 @@ python3 -m http.server 8000        # 在项目根目录运行，打开 http://12
 - 桌面端全流程自动化 50/50 项通过（看板、人工增删改查、趋势、历史筛选/排序/分页/详情、当前与全部 CSV/Excel、趋势图 PNG、看板 PNG、备份恢复、无 JS 错误）。
 - 立即刷新端到端 29/29 项通过（真实 POST 触发 dispatch、服务端 Token、运行中禁用/409 不重复、重载恢复、完成自动更新、失败保留旧数据、Token 不泄露）。
 - 四个视口 × 三标签：无横向溢出、无元素重叠、可见按钮/链接点击区全部 ≥44px、手机端卡片布局、触摸提示正常。
-- 真实数据哈希与改造前备份一致，未被本轮修改。
+- R2：桌面 1366/1920 与手机 390/360 四视口实测无 JS 错误、无横向溢出；三趋势模式、来源勾选、图例隐藏、悬停/触摸提示、7/30/90/全部、CSV/Excel/PNG 导出、补抓报告与 CSV/Excel 导出均通过；具体见 `docs/测试报告.md`。
+- R2 数据保护：补抓前备份已生成；人工文件 `data/manual_prices.json` 的 SHA256 前后一致；已有 2 条有效记录保留，覆盖 0 条。
+- R1 真实数据哈希与改造前备份一致，未被本轮修改。
 
 ## 十、系统边界
 
@@ -175,3 +190,15 @@ python3 -m http.server 8000        # 在项目根目录运行，打开 http://12
 - 纯静态站点不能直接写仓库或跨设备同步；跨设备保存按“导出 JSON → 提交仓库”执行。
 - 未部署公网代理前，「立即刷新」保持“未启用”提示；GitHub Actions 仍可按定时/手动方式正常抓取。
 - 若来源页面改版，适配器如实记 `failed/stale`，不编造价格；可在“人工补录”手工记录。
+
+
+---
+
+## 十一、R2 更新摘要（2026-12-31）
+
+- 视觉：浅灰白背景，深蓝黑标题与价格，较深灰正文；主交互蓝色；涨红跌蓝；加深卡片、表格、输入框边界；移除绿色主装饰；图表曲线蓝/橙/紫区分。
+- 趋势图：新增「沪铝期货 / 长江 A00 铝 / 铝价综合对比」三模式；综合对比同图展示多来源真实价格；图例显示「来源 · 类别」；支持单独勾选/图例点击隐藏；缺失日期不插值。
+- 历史补抓：新增 `scripts/backfill_history.py`、`.github/workflows/backfill-history.yml`、代理 `/backfill` 与 `/status?workflow=backfill`、历史数据标签底部补抓卡片。
+- 真实补抓结果：2026-12-01 ~ 2026-12-30，SHFE 成功 22 天、非交易日跳过 8 天、失败 0、无数据 0；自动记录 3 → 25 条；CCMN 不支持历史补抓；MetalCharts 受限（缺 API Key）。
+- 交付报告：`docs/历史补抓报告_R2.md`、`docs/数据差异报告_R2.md`、`docs/backfill_report.json`、`docs/backfill_dry_run.json`、`docs/R2_SHA256.txt`，截图位于 `docs/screenshots/`。
+- 线上限制：公网刷新/补抓代理尚未部署，页面“立即刷新/开始补抓”如实提示未启用；真实历史补抓能力已通过本地脚本与 Actions 工作流实现。

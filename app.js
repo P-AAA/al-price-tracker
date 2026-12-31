@@ -22,7 +22,10 @@
     refreshCfg: null,
     lastRun: null,
     activeTab: 'dashboard',
-    trend: { range: '30', spec: '', category: '', sources: [] },
+    trend: { range: '30', mode: 'shfe', sources: [], _srcKey: '' },
+    backfillReport: null,
+    backfill: { state: 'idle', run_id: null, run_url: '', started_at: '', message: '', dry_run: false, report: null, start_date: '', end_date: '', sources: [] },
+    backfillPollTimer: null,
     manualForm: { editingId: null, editingBaseId: null, search: '', page: 1, size: 8 },
     history: {
       start: '', end: '', spec: ALL, category: ALL, market: ALL, source: ALL, origin: ALL,
@@ -97,7 +100,7 @@
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return String(url).slice(0, 28); }
   }
   function sourceLink(url) {
-    if (!url) return '<span style="color:#9ca3af">—</span>';
+    if (!url) return '<span style="color:#64748b">—</span>';
     var safe = String(url);
     if (!/^https?:\/\//i.test(safe)) return '<span class="note-cell" title="' + esc(safe) + '">' + esc(safe.slice(0, 24)) + '</span>';
     return '<a class="src-link" href="' + esc(safe) + '" target="_blank" rel="noopener noreferrer" title="' + esc(safe) + '">' + esc(domainOf(safe)) + '</a>';
@@ -262,7 +265,8 @@
     return Promise.all([
       loadJson('data/al_price.json').catch(function (e) { console.warn('al_price.json', e); toast('读取 data/al_price.json 失败：' + e.message); return []; }),
       loadOptionalJson('data/manual_prices.json'),
-      loadOptionalJson('data/last_run.json')
+      loadOptionalJson('data/last_run.json'),
+      loadOptionalJson('data/history_backfill.json')
     ]);
   }
   function loadAll() {
@@ -277,6 +281,7 @@
       var manualArr = Array.isArray(data[1]) ? data[1] : (data[1] && data[1].records) || [];
       state.manualRepo = manualArr.map(function (r) { return normalizeManual(r, false); });
       state.lastRun = data[2] || null;
+      state.backfillReport = data[3] || null;
       state.config = res[1] || null;
       var rcfg = res[2] || {};
       state.refreshCfg = {
@@ -301,6 +306,8 @@
       var manualArr = Array.isArray(data[1]) ? data[1] : [];
       state.manualRepo = manualArr.map(function (r) { return normalizeManual(r, false); });
       state.lastRun = data[2] || null;
+      state.backfillReport = data[3] || null;
+      if (state.backfill && state.backfill.report && state.backfillReport) state.backfill.report = state.backfillReport;
       recomputeDerived();
     });
   }
@@ -454,22 +461,33 @@
     $('dashMeta').textContent = '自动抓取 ' + state.auto.length + ' 条 + 人工补录 ' + state.manual.length + ' 条；卡片按来源动态展示，无数据显示为“—”。';
   }
 
-  function trendSpecs() {
-    return uniq(state.all.filter(function (r) { return avgOf(r) !== null || r.status === 'failed'; }).map(function (r) { return r.spec; })).sort();
+  function modeLabel(mode) {
+    if (mode === 'shfe') return '沪铝期货';
+    if (mode === 'ccmn') return '长江 A00 铝';
+    if (mode === 'compare') return '铝价综合对比';
+    return '价格趋势';
   }
-  function trendCategories(spec) {
-    return uniq(state.all.filter(function (r) { return r.spec === spec; }).map(function (r) { return r.category; }));
-  }
-  function trendSourceList(spec, category) {
-    var recs = state.all.filter(function (r) { return r.spec === spec && r.category === category; });
+  function trendSourceList(mode) {
+    var recs = state.all.filter(function (r) {
+      if (String(r.status || '').toLowerCase() === 'failed') return false;
+      if (avgOf(r) === null) return false;
+      if (mode === 'shfe') return r.spec === '沪铝主力' && r.category === '期货';
+      if (mode === 'ccmn') return r.spec === 'A00铝' && r.category === '现货';
+      return true;
+    });
     var by = {};
     recs.forEach(function (r) {
-      if (!by[r.source]) by[r.source] = { source: r.source, manual: r.origin === 'manual', latest: r.date, count: 0 };
-      by[r.source].count++;
-      if (String(r.date) > String(by[r.source].latest)) by[r.source].latest = r.date;
-      if (r.origin === 'manual') by[r.source].manual = true;
+      if (!by[r.source]) by[r.source] = { source: r.source, manual: false, latest: r.date, count: 0, cats: {} };
+      var b = by[r.source];
+      b.count++;
+      if (r.origin === 'manual') b.manual = true;
+      if (r.category) b.cats[r.category] = 1;
+      var d = String(r.data_date || r.date);
+      if (d > String(b.latest)) b.latest = d;
     });
-    var arr = Object.keys(by).map(function (k) { return by[k]; });
+    var arr = Object.keys(by).map(function (k) {
+      var b = by[k]; b.categories = Object.keys(b.cats); return b;
+    });
     arr.sort(function (a, b) {
       if (a.manual !== b.manual) return a.manual ? 1 : -1;
       return String(b.latest).localeCompare(String(a.latest)) || a.source.localeCompare(b.source);
@@ -477,44 +495,16 @@
     return arr;
   }
   function initTrendControls() {
-    var specs = trendSpecs();
-    var sel = $('trendSpec');
-    if (!specs.length) {
-      sel.innerHTML = '<option value="">暂无品种</option>';
-      $('trendCategory').innerHTML = '';
-      $('sourceMsList').innerHTML = '';
-      return;
-    }
-    if (!state.trend.spec || specs.indexOf(state.trend.spec) < 0) {
-      // 默认选中期货口径（SHFE 沪铝主力），否则记录最多的品种
-      var groups = {};
-      state.all.forEach(function (r) { var k = r.spec + '|' + r.category; groups[k] = (groups[k] || 0) + 1; });
-      var keys = Object.keys(groups);
-      keys.sort(function (a, b) {
-        var pa = a.indexOf('|期货') >= 0 ? 0 : 1, pb = b.indexOf('|期货') >= 0 ? 0 : 1;
-        if (pa !== pb) return pa - pb;
-        return groups[b] - groups[a];
-      });
-      var def = keys[0] || (specs[0] + '|');
-      state.trend.spec = def.split('|')[0];
-      state.trend.category = def.split('|')[1] || trendCategories(state.trend.spec)[0] || '';
-      state.trend.sources = [];
-    }
-    sel.innerHTML = specs.map(function (s) { return '<option value="' + esc(s) + '">' + esc(s) + '</option>'; }).join('');
-    sel.value = state.trend.spec;
-    var cats = trendCategories(state.trend.spec);
-    var catSel = $('trendCategory');
-    if (cats.indexOf(state.trend.category) < 0) state.trend.category = cats[0] || '';
-    catSel.innerHTML = cats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
-    catSel.value = state.trend.category;
-    $('trendCatWrap').style.display = cats.length > 1 ? '' : 'none';
-    var opts = trendSourceList(state.trend.spec, state.trend.category);
+    var validModes = ['shfe', 'ccmn', 'compare'];
+    if (validModes.indexOf(state.trend.mode) < 0) state.trend.mode = 'shfe';
+    var sel = $('trendMode');
+    if (sel) sel.value = state.trend.mode;
+    var opts = trendSourceList(state.trend.mode);
     var validNames = opts.map(function (o) { return o.source; });
-    var scopeKey = state.trend.spec + '|' + state.trend.category;
-    if (state.trend._srcKey !== scopeKey) {
-      state.trend._srcKey = scopeKey;
+    if (state.trend._srcKey !== state.trend.mode) {
+      state.trend._srcKey = state.trend.mode;
       state.trend.sources = validNames.slice();
-    } else if (state.trend.sources) {
+    } else if (Array.isArray(state.trend.sources)) {
       state.trend.sources = state.trend.sources.filter(function (s) { return validNames.indexOf(s) >= 0; });
     } else {
       state.trend.sources = validNames.slice();
@@ -522,37 +512,33 @@
     renderSourcePanel(opts);
   }
   function renderSourcePanel(opts) {
-    if (!opts) opts = trendSourceList(state.trend.spec, state.trend.category);
+    if (!opts) opts = trendSourceList(state.trend.mode);
     var list = $('sourceMsList');
+    if (!list) return;
     if (!opts.length) {
-      list.innerHTML = '<div style="padding:8px 6px;color:#65706a;font-size:12.5px">该口径下暂无来源</div>';
+      list.innerHTML = '<div style="padding:8px 6px;color:#475569;font-size:12.5px">当前模式暂无可用来源</div>';
     } else {
       list.innerHTML = opts.map(function (o) {
         var checked = state.trend.sources.indexOf(o.source) >= 0;
+        var catText = o.categories && o.categories.length ? ' · ' + o.categories.join('/') : '';
         return '<label><input type="checkbox" value="' + esc(o.source) + '"' + (checked ? ' checked' : '') + '>' +
-          '<span>' + esc(o.source) + (o.manual ? '（人工）' : '') + '</span><span class="meta">' + o.count + ' 条</span></label>';
+          '<span>' + esc(o.source) + esc(catText) + (o.manual ? '（人工）' : '') + '</span><span class="meta">' + o.count + ' 条</span></label>';
       }).join('');
     }
     var total = opts.length, sel = state.trend.sources.length;
     var label;
-    if (!total) label = '来源：无可选';
-    else if (sel === total) label = '来源：全部（' + total + '）';
-    else if (sel === 1) label = '来源：' + state.trend.sources[0];
-    else if (sel === 0) label = '来源：未选择';
-    else label = '来源：已选 ' + sel + ' / ' + total;
-    $('sourceMsLabel').textContent = label;
+    if (!total) label = '曲线：无可选';
+    else if (sel === total) label = '曲线：全部（' + total + '）';
+    else if (sel === 1) label = '曲线：' + state.trend.sources[0];
+    else if (sel === 0) label = '曲线：未选择';
+    else label = '曲线：已选 ' + sel + ' / ' + total;
+    var lbl = $('sourceMsLabel'); if (lbl) lbl.textContent = label;
   }
   function initTrendEvents() {
-    $('trendSpec').onchange = function () {
-      state.trend.spec = this.value;
-      var cats = trendCategories(state.trend.spec);
-      state.trend.category = cats[0] || '';
-      state.trend.sources = [];
-      initTrendControls();
-      renderDashboard();
-    };
-    $('trendCategory').onchange = function () {
-      state.trend.category = this.value;
+    var modeSel = $('trendMode');
+    if (modeSel) modeSel.onchange = function () {
+      if (this.value === state.trend.mode) return;
+      state.trend.mode = this.value;
       state.trend.sources = [];
       initTrendControls();
       renderDashboard();
@@ -566,40 +552,44 @@
       };
     });
     var btn = $('sourceMsBtn'), panel = $('sourceMsPanel');
-    btn.onclick = function (e) {
-      e.stopPropagation();
-      var open = !panel.hidden;
-      panel.hidden = open;
-      btn.setAttribute('aria-expanded', open ? 'false' : 'true');
-    };
-    document.addEventListener('click', function (e) {
-      if (!panel.hidden && !$('sourceMs').contains(e.target)) {
-        panel.hidden = true;
-        btn.setAttribute('aria-expanded', 'false');
-      }
-    });
-    $('sourceMsList').addEventListener('change', function (e) {
-      if (e.target && e.target.type === 'checkbox') {
-        var vals = Array.prototype.slice.call(this.querySelectorAll('input:checked')).map(function (el) { return el.value; });
-        state.trend.sources = vals;
-        renderSourcePanel();
-        renderDashboard();
-      }
-    });
-    $('msAll').onclick = function () {
-      state.trend.sources = trendSourceList(state.trend.spec, state.trend.category).map(function (o) { return o.source; });
-      renderSourcePanel(); renderDashboard();
-    };
-    $('msNone').onclick = function () {
-      state.trend.sources = [];
-      renderSourcePanel(); renderDashboard();
-    };
+    if (btn && panel) {
+      btn.onclick = function (e) {
+        e.stopPropagation();
+        var open = !panel.hidden;
+        panel.hidden = open;
+        btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      };
+      document.addEventListener('click', function (e) {
+        if (!panel.hidden && !$('sourceMs').contains(e.target)) {
+          panel.hidden = true;
+          btn.setAttribute('aria-expanded', 'false');
+        }
+      });
+      $('sourceMsList').addEventListener('change', function (e) {
+        if (e.target && e.target.type === 'checkbox') {
+          var vals = Array.prototype.slice.call(this.querySelectorAll('input:checked')).map(function (el) { return el.value; });
+          state.trend.sources = vals;
+          renderSourcePanel();
+          renderDashboard();
+        }
+      });
+      $('msAll').onclick = function () {
+        state.trend.sources = trendSourceList(state.trend.mode).map(function (o) { return o.source; });
+        renderSourcePanel(); renderDashboard();
+      };
+      $('msNone').onclick = function () {
+        state.trend.sources = [];
+        renderSourcePanel(); renderDashboard();
+      };
+    }
   }
 
   function currentTrendSeries() {
-    var opts = { spec: state.trend.spec, category: state.trend.category, sources: state.trend.sources, range: state.trend.range };
-    var built = window.AlCharts ? AlCharts.buildSeries(state.all, opts) : { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], empty: '图表组件未加载' };
-    built.spec = state.trend.spec; built.category = state.trend.category; built.range = state.trend.range;
+    var opts = { mode: state.trend.mode, sources: state.trend.sources, range: state.trend.range };
+    var built = window.AlCharts ? AlCharts.buildSeries(state.all, opts) : { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], mode: state.trend.mode, modeLabel: modeLabel(state.trend.mode), empty: '图表组件未加载' };
+    built.mode = state.trend.mode;
+    built.modeLabel = built.modeLabel || modeLabel(state.trend.mode);
+    built.range = state.trend.range;
     return built;
   }
 
@@ -616,7 +606,7 @@
       var chg = r.change; var cls = changeClass(chg);
       return '<tr>' +
         '<td>' + esc(r.date) + '</td>' +
-        '<td>' + esc(r.spec) + ' <span style="color:#8b948f">·</span> ' + esc(r.category) + '</td>' +
+        '<td>' + esc(r.spec) + ' <span style="color:#64748b">·</span> ' + esc(r.category) + '</td>' +
         '<td>' + esc(r.source) + ' ' + originBadge(r) + '</td>' +
         '<td>' + esc(r.market) + '</td>' +
         '<td class="num"><b>' + fmt(avgOf(r)) + '</b></td>' +
@@ -630,8 +620,8 @@
       var chg = r.change; var cls = changeClass(chg);
       return '<article class="rec-card">' +
         '<div class="rc-top"><span class="rc-date">' + esc(r.date) + ' · 数据日期 ' + esc(r.data_date || r.date) + '</span>' + statusBadge(r.status) + '</div>' +
-        '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#f1f3f1;color:#4f5a54;font-weight:500">' + esc(r.category) + '</span> ' + originBadge(r) + '</div>' +
-        '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#65706a">' + esc(r.unit || '') + '</span></span>' +
+        '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#eef2f7;color:#334155;font-weight:500">' + esc(r.category) + '</span> ' + originBadge(r) + '</div>' +
+        '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#475569">' + esc(r.unit || '') + '</span></span>' +
         '<span class="rc-chg ' + cls + '">' + fmtSigned(chg) + '</span></div>' +
         '<div class="rc-foot"><span>' + esc(r.source) + ' · ' + esc(r.market) + '</span>' +
         (isRecent ? '' : '<button class="btn sm" data-detail="' + esc(r._uid || '') + '">详情</button>') + '</div>' +
@@ -663,7 +653,7 @@
     renderKpis();
     initTrendControls();
     var series = currentTrendSeries();
-    if (window.AlCharts) AlCharts.renderTrend(state.all, { spec: state.trend.spec, category: state.trend.category, sources: state.trend.sources, range: state.trend.range });
+    if (window.AlCharts) AlCharts.renderTrend(state.all, { mode: state.trend.mode, sources: state.trend.sources, range: state.trend.range });
     var recent = tagRecordUids(state.all.slice().sort(recordSortRecent).slice(0, 10));
     var wrap = $('recentWrap');
     wrap.innerHTML = renderRecordTable(recent, { recent: true });
@@ -727,7 +717,7 @@
         var cls = changeClass(r.change);
         return '<tr>' +
           '<td>' + esc(r.date) + '</td>' +
-          '<td>' + esc(r.spec) + ' <span style="color:#8b948f">·</span> ' + esc(r.category) + '</td>' +
+          '<td>' + esc(r.spec) + ' <span style="color:#64748b">·</span> ' + esc(r.category) + '</td>' +
           '<td>' + esc(r.market) + '</td>' +
           '<td>' + esc(r.source) + ' <span class="badge manual">人工</span></td>' +
           '<td class="num">' + (r.price_low !== null ? fmt(r.price_low) : '—') + '</td>' +
@@ -741,8 +731,8 @@
         var cls = changeClass(r.change);
         return '<article class="rec-card">' +
           '<div class="rc-top"><span class="rc-date">' + esc(r.date) + (r.time ? ' ' + esc(r.time) : '') + '</span><span class="badge manual">人工补录</span></div>' +
-          '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#f1f3f1;color:#4f5a54;font-weight:500">' + esc(r.category) + '</span></div>' +
-          '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#65706a">' + esc(r.unit || '') + '</span></span><span class="rc-chg ' + cls + '">' + fmtSigned(r.change) + '</span></div>' +
+          '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#eef2f7;color:#334155;font-weight:500">' + esc(r.category) + '</span></div>' +
+          '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#475569">' + esc(r.unit || '') + '</span></span><span class="rc-chg ' + cls + '">' + fmtSigned(r.change) + '</span></div>' +
           '<div class="rc-foot"><span>' + esc(r.source) + ' · ' + esc(r.market) + '</span></div>' +
           (r.note ? '<div class="rc-foot"><span>' + esc(r.note) + '</span></div>' : '') +
           '<div class="rc-actions"><button class="btn sm" data-edit="' + esc(r._id) + '">编辑</button><button class="btn sm danger" data-del="' + esc(r._id) + '">删除</button></div>' +
@@ -995,6 +985,7 @@
   }
   function renderHistory() {
     if (!state.ready) return;
+    renderBackfillPanel();
     fillHistorySelects();
     var list = filteredHistory();
     var size = state.history.size;
@@ -1030,8 +1021,8 @@
         var cls = changeClass(r.change);
         return '<article class="rec-card">' +
           '<div class="rc-top"><span class="rc-date">' + esc(r.date) + ' · 数据日期 ' + esc(r.data_date || r.date) + '</span>' + statusBadge(r.status) + '</div>' +
-          '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#f1f3f1;color:#4f5a54;font-weight:500">' + esc(r.category) + '</span> ' + originBadge(r) + '</div>' +
-          '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#65706a">' + esc(r.unit || '') + '</span></span><span class="rc-chg ' + cls + '">' + fmtSigned(r.change) + '</span></div>' +
+          '<div class="rc-title">' + esc(r.spec) + ' <span class="badge" style="background:#eef2f7;color:#334155;font-weight:500">' + esc(r.category) + '</span> ' + originBadge(r) + '</div>' +
+          '<div class="rc-row"><span class="rc-price">' + fmt(avgOf(r)) + ' <span style="font-size:12px;font-weight:500;color:#475569">' + esc(r.unit || '') + '</span></span><span class="rc-chg ' + cls + '">' + fmtSigned(r.change) + '</span></div>' +
           '<div class="rc-foot"><span>' + esc(r.source) + ' · ' + esc(r.market) + '</span><button class="btn sm" data-detail="' + esc(r._uid) + '">详情</button></div>' +
           '</article>';
       }).join('');
@@ -1136,6 +1127,313 @@
     };
   }
 
+  /* ---------------- 历史数据补抓（历史数据标签内的数据管理入口） ---------------- */
+  var BACKFILL_KEY = 'al_backfill_state_v1';
+  function addDaysLocal(base, delta) {
+    var d = new Date(base + 'T00:00:00');
+    d.setDate(d.getDate() + delta);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function backfillActionsUrl() {
+    var u = (state.refreshCfg && state.refreshCfg.actions_url) || '';
+    return u ? u.replace(/fetch-price\.yml/g, 'backfill-history.yml') : 'https://github.com/P-AAA/al-price-tracker/actions/workflows/backfill-history.yml';
+  }
+  function loadBackfillState() {
+    try {
+      var raw = localStorage.getItem(BACKFILL_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved) return;
+      state.backfill = Object.assign({}, state.backfill, saved);
+    } catch (e) {}
+  }
+  function saveBackfillState() {
+    try {
+      var b = state.backfill || {};
+      localStorage.setItem(BACKFILL_KEY, JSON.stringify({
+        state: b.state, run_id: b.run_id || null, run_url: b.run_url || '', started_at: b.started_at || '',
+        message: b.message || '', dry_run: !!b.dry_run, error: b.error || '', completed_at: b.completed_at || '',
+        start_date: b.start_date || '', end_date: b.end_date || '', sources: b.sources || []
+      }));
+    } catch (e) {}
+  }
+  function selectedBackfillSources() {
+    var arr = [];
+    ['bfSourceShfe', 'bfSourceCcmn', 'bfSourceMetalcharts'].forEach(function (id) {
+      var el = $(id);
+      if (el && el.checked) arr.push(el.value);
+    });
+    return arr;
+  }
+  function setBackfillDefaults() {
+    var end = state.backfill.end_date || todayStr();
+    var start = state.backfill.start_date || addDaysLocal(end, -29);
+    if ($('bfStart')) $('bfStart').value = start;
+    if ($('bfEnd')) $('bfEnd').value = end;
+    if (state.backfill.sources && state.backfill.sources.length) {
+      ['bfSourceShfe', 'bfSourceCcmn', 'bfSourceMetalcharts'].forEach(function (id) {
+        var el = $(id); if (el) el.checked = state.backfill.sources.indexOf(el.value) >= 0;
+      });
+    }
+  }
+  function bfStatusLabel(st) {
+    return ({ success: '成功', duplicate: '重复跳过', no_data: '无数据', failed: '失败', non_trading: '非交易日', unsupported: '不支持历史补抓', limited: '受限（需 API Key）' })[st] || st || '—';
+  }
+  function renderBackfillReport() {
+    var rep = (state.backfill && state.backfill.report) || state.backfillReport;
+    var host = $('bfReport');
+    if (!host) return;
+    if (!rep) {
+      host.innerHTML = '<div class="empty-box" style="margin-top:12px">暂无补抓报告。可先点击“预检（dry-run）”查看计划，再点击“开始补抓”。</div>';
+      return;
+    }
+    var sum = rep.summary || {};
+    var html = '<div class="bf-subhead">最近一次补抓报告' + (rep.dry_run ? '（预演 dry-run，未写入数据）' : '') + '</div>';
+    html += '<div class="hint">范围：' + esc(rep.range && rep.range.start) + ' ~ ' + esc(rep.range && rep.range.end) + ' · 生成时间：' + esc(fmtDateTime(rep.generated_at)) + '</div>';
+    html += '<div class="bf-stats">' +
+      '<span>成功新增 <b>' + Number(sum.appended || 0) + '</b></span>' +
+      '<span>成功日 <b>' + Number(sum.success_days || 0) + '</b></span>' +
+      '<span>重复跳过 <b>' + Number(sum.duplicates || 0) + '</b></span>' +
+      '<span>无数据日 <b>' + Number(sum.no_data_days || 0) + '</b></span>' +
+      '<span>失败日 <b>' + Number(sum.failed_days || 0) + '</b></span>' +
+      '<span>非交易日跳过 <b>' + Number(sum.non_trading_days || 0) + '</b></span>' +
+      '<span>异常 <b>' + Number(sum.invalid || 0) + '</b></span>' +
+      '<span>记录数 <b>' + Number((rep.before && rep.before.auto_count) || 0) + ' → ' + Number((rep.after && rep.after.auto_count) || 0) + '</b></span>' +
+      '</div>';
+    if (rep.integrity) {
+      html += '<div class="hint" style="margin-top:6px">完整性：人工文件未改动 <b>' + (rep.integrity.manual_unchanged ? '是' : '否') + '</b>；已有有效记录保留 <b>' + (rep.integrity.existing_valid_preserved ? '是' : '否') + '</b>（' + Number(rep.integrity.existing_valid_preserved_count || 0) + ' 条）；覆盖有效记录 <b>' + Number(rep.integrity.overwritten_valid_count || 0) + '</b> 条' +
+        (rep.backup_path ? '；已备份原数据文件' : (rep.dry_run ? '；预演未写入' : '')) + '</div>';
+    }
+    html += '<div class="bf-subhead">各来源结果</div>';
+    html += (rep.sources || []).map(function (s) {
+      if (s.capability === 'supported') {
+        return '<div class="bf-day"><div class="d-head"><span>' + esc(s.name) + '</span><span class="bf-badge ' + (s.failed ? 'failed' : 'success') + '">' + (s.failed ? '部分失败' : '已完成') + '</span></div>' +
+          '<div class="d-body">成功 ' + Number(s.success || 0) + ' 天 · 重复 ' + Number(s.duplicates || 0) + ' · 无数据 ' + Number(s.no_data || 0) + ' · 失败 ' + Number(s.failed || 0) + ' · 非交易日 ' + Number(s.non_trading || 0) + '</div></div>';
+      }
+      return '<div class="bf-day"><div class="d-head"><span>' + esc(s.name) + '</span><span class="bf-badge ' + esc(s.status || 'limited') + '">' + esc(bfStatusLabel(s.status)) + '</span></div><div class="d-body">' + esc(s.reason || '') + '</div></div>';
+    }).join('');
+    var results = rep.results || [];
+    if (results.length) {
+      html += '<div class="bf-subhead">每日抓取结果（' + results.length + ' 条' + (results.length > 60 ? '，页面仅展示前 60 条，完整结果请导出' : '') + '）</div><div class="bf-days">';
+      html += results.slice(0, 60).map(function (r) {
+        var body = [];
+        if (r.price !== null && r.price !== undefined) body.push('价格 ' + fmt(r.price) + ' ' + (r.unit || ''));
+        if (r.contract) body.push('合约 ' + r.contract);
+        if (r.volume !== null && r.volume !== undefined) body.push('成交量 ' + fmt(r.volume));
+        if (r.open_interest !== null && r.open_interest !== undefined) body.push('持仓量 ' + fmt(r.open_interest));
+        if (r.note) body.push(r.note);
+        return '<div class="bf-day"><div class="d-head"><span>' + esc(r.date || '来源说明') + '</span><span class="bf-badge ' + esc(r.status || '') + '">' + esc(bfStatusLabel(r.status)) + '</span></div>' +
+          '<div class="d-body">' + esc(r.source || '') + (body.length ? '<br>' + esc(body.join(' · ')) : '') + '</div></div>';
+      }).join('') + '</div>';
+    }
+    host.innerHTML = html;
+  }
+  function renderBackfillPanel() {
+    var b = state.backfill || {};
+    var busy = b.state === 'queued' || b.state === 'running';
+    var endpoint = state.refreshCfg && state.refreshCfg.endpoint;
+    var hint = $('bfConfigHint');
+    if (hint) {
+      if (endpoint) hint.textContent = '将调用后端代理触发 GitHub Actions 补抓工作流，与每日抓取共用并发锁。';
+      else hint.innerHTML = '尚未配置刷新代理，请按 README 部署后使用；也可前往 <a href="' + esc(backfillActionsUrl()) + '" target="_blank" rel="noopener noreferrer">GitHub Actions</a> 手动运行 backfill-history.yml。';
+    }
+    var btnDry = $('btnBfDryRun'), btnStart = $('btnBfStart');
+    if (btnDry) btnDry.disabled = busy;
+    if (btnStart) btnStart.disabled = busy;
+    if (btnDry) btnDry.textContent = busy && b.dry_run ? '预检中…' : '预检（dry-run）';
+    if (btnStart) btnStart.textContent = busy && !b.dry_run ? '补抓中…' : '开始补抓';
+    var panel = $('bfStatus');
+    if (!panel) return;
+    if (!b.state || b.state === 'idle') { panel.hidden = true; panel.innerHTML = ''; renderBackfillReport(); return; }
+    panel.hidden = false;
+    var title = '', desc = '';
+    if (b.state === 'queued') { title = b.dry_run ? '补抓预检排队中…' : '补抓任务排队中…'; desc = '已提交到 GitHub Actions，等待运行器接单；切换标签不会丢失任务状态。'; }
+    else if (b.state === 'running') { title = b.dry_run ? '正在执行补抓预检…' : '正在补抓历史数据…'; desc = '后台按日期逐日抓取，完成后会自动重新读取数据与补抓报告。'; }
+    else if (b.state === 'success') { title = b.dry_run ? '补抓预检完成' : '历史补抓完成'; desc = (b.message || '') + (b.completed_at ? ' 完成时间：' + fmtDateTime(b.completed_at) : ''); }
+    else if (b.state === 'failed') { title = '历史补抓任务失败'; desc = (b.error || b.message || '工作流运行失败') + '；原有历史数据保持不变。'; }
+    else if (b.state === 'error') { title = '触发历史补抓失败'; desc = b.message || '后端代理请求失败，未启动补抓任务。'; }
+    else if (b.state === 'unconfigured') { title = '历史补抓未启用'; desc = b.message || '尚未配置刷新代理后端。'; }
+    var extra = '';
+    if (b.run_url) extra += ' <a class="btn sm" href="' + esc(b.run_url) + '" target="_blank" rel="noopener noreferrer">查看运行</a>';
+    extra += ' <button class="btn sm ghost" type="button" id="bfDismiss">收起</button>';
+    panel.innerHTML = '<strong>' + esc(title) + '</strong>' + extra + '<div>' + esc(desc) + '</div>';
+    var dis = $('bfDismiss');
+    if (dis) dis.onclick = function () { state.backfill.state = 'idle'; saveBackfillState(); renderBackfillPanel(); };
+    renderBackfillReport();
+  }
+  function stopBackfillPolling() {
+    if (state.backfillPollTimer) { clearTimeout(state.backfillPollTimer); state.backfillPollTimer = null; }
+  }
+  function scheduleBackfillPoll() {
+    stopBackfillPolling();
+    state.backfillPollTimer = setTimeout(pollBackfill, 3000);
+  }
+  function setBackfillError(message) {
+    stopBackfillPolling();
+    state.backfill.state = 'error';
+    state.backfill.message = message;
+    saveBackfillState();
+    renderBackfillPanel();
+  }
+  function triggerBackfill(dryRun) {
+    var b = state.backfill || {};
+    if (b.state === 'queued' || b.state === 'running') return;
+    var start = $('bfStart') ? $('bfStart').value : '';
+    var end = $('bfEnd') ? $('bfEnd').value : '';
+    var sources = selectedBackfillSources();
+    if (!start || !end) { toast('请填写开始日期与结束日期', 3600); return; }
+    if (start > end) { toast('开始日期不能晚于结束日期', 3600); return; }
+    if (!sources.length) { toast('请至少选择一个数据来源', 3600); return; }
+    var endpoint = state.refreshCfg && state.refreshCfg.endpoint;
+    state.backfill = {
+      state: 'idle', run_id: null, run_url: '', started_at: nowIso(), message: '', dry_run: !!dryRun, error: '',
+      start_date: start, end_date: end, sources: sources, report: state.backfill && state.backfill.report ? state.backfill.report : null
+    };
+    if (!endpoint) {
+      state.backfill.state = 'unconfigured';
+      state.backfill.message = '尚未配置刷新代理后端（config/refresh.json 的 endpoint 为空），无法从页面触发 GitHub Actions 补抓。可先在 GitHub Actions 手动运行 backfill-history.yml。';
+      saveBackfillState();
+      renderBackfillPanel();
+      toast('尚未配置刷新代理，未启动历史补抓', 4200);
+      return;
+    }
+    stopBackfillPolling();
+    state._bfPrevReportAt = (state.backfillReport && state.backfillReport.generated_at) || '';
+    state.backfill.state = 'queued';
+    state.backfill.message = dryRun ? '正在提交补抓预检…' : '正在提交历史补抓任务…';
+    saveBackfillState();
+    renderBackfillPanel();
+    fetch(endpoint + '/backfill', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start_date: start, end_date: end, sources: sources.join(','), dry_run: !!dryRun })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) { return { status: resp.status, data: data }; });
+    }).then(function (res) {
+      var data = res.data || {};
+      if (res.status === 409 || res.status === 429) {
+        var run = data.run || {};
+        state.backfill.run_id = run.id || data.run_id || null;
+        state.backfill.run_url = run.html_url || data.run_url || '';
+        state.backfill.state = (run.status === 'in_progress') ? 'running' : 'queued';
+        state.backfill.message = data.message || '已有任务正在运行，已接入当前任务状态。';
+        saveBackfillState(); renderBackfillPanel(); scheduleBackfillPoll();
+        return;
+      }
+      if (res.status >= 400 || data.ok === false) {
+        setBackfillError(data.message || ('后端返回 HTTP ' + res.status));
+        return;
+      }
+      var runObj = data.run || {};
+      state.backfill.run_id = runObj.id || data.run_id || null;
+      state.backfill.run_url = runObj.html_url || data.run_url || '';
+      state.backfill.state = runObj.status === 'in_progress' ? 'running' : 'queued';
+      state.backfill.message = data.message || '任务已提交，等待 GitHub Actions 接单…';
+      state.backfill.started_at = data.dispatched_at || state.backfill.started_at;
+      saveBackfillState(); renderBackfillPanel(); scheduleBackfillPoll();
+    }).catch(function (err) {
+      setBackfillError('无法连接刷新代理：' + err.message + '（请检查 config/refresh.json 的 endpoint 与网络）');
+    });
+  }
+  function pollBackfill() {
+    var b = state.backfill || {};
+    if (b.state !== 'queued' && b.state !== 'running') return;
+    var endpoint = state.refreshCfg && state.refreshCfg.endpoint;
+    if (!endpoint) { setBackfillError('刷新代理地址缺失'); return; }
+    var url = endpoint + '/status?workflow=backfill';
+    if (b.run_id) url += '&run_id=' + encodeURIComponent(b.run_id);
+    fetch(url, { cache: 'no-store' }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) { return { status: resp.status, data: data }; });
+    }).then(function (res) {
+      var data = res.data || {};
+      if (res.status >= 400 || data.ok === false) {
+        if (res.status === 404 || res.status === 403 || res.status === 401) { setBackfillError(data.message || ('查询任务状态失败 HTTP ' + res.status)); return; }
+        scheduleBackfillPoll(); return;
+      }
+      var run = data.run || data;
+      if (!run || !run.id) { scheduleBackfillPoll(); return; }
+      b.run_id = run.id; b.run_url = run.html_url || b.run_url;
+      if (run.status === 'in_progress') b.state = 'running';
+      else if (run.status === 'queued' || run.status === 'waiting' || run.status === 'requested' || run.status === 'pending') b.state = 'queued';
+      else if (run.status === 'completed') {
+        var ok = (run.conclusion || '') === 'success';
+        b.completed_at = run.updated_at || nowIso();
+        b.state = ok ? 'success' : 'failed';
+        b.error = ok ? '' : ('工作流结论：' + (run.conclusion || '失败'));
+        b.message = ok ? (b.dry_run ? '预检已完成，未写入数据。' : '已重新读取补抓后的数据与报告。') : '';
+        saveBackfillState(); renderBackfillPanel();
+        var prev = state._bfPrevReportAt || '';
+        var attempts = 0;
+        function fetchFresh() {
+          attempts++;
+          return reloadDataOnly().then(function () {
+            var rep = state.backfillReport;
+            var changed = rep && rep.generated_at && rep.generated_at !== prev;
+            if (ok && !changed && attempts < 8) {
+              return new Promise(function (resolve) { setTimeout(resolve, 1800); }).then(fetchFresh);
+            }
+            b.report = rep || b.report;
+            return true;
+          });
+        }
+        fetchFresh().then(function () {
+          saveBackfillState(); renderBackfillPanel(); renderAll();
+          if (ok) toast(b.dry_run ? '补抓预检完成' : '历史补抓完成，数据已更新', 3800);
+          else toast('历史补抓任务失败，原有数据保持不变', 4200);
+        }).catch(function () {
+          saveBackfillState(); renderBackfillPanel();
+          toast('补抓已结束，但重新读取数据失败，请刷新页面', 4200);
+        });
+        return;
+      }
+      saveBackfillState(); renderBackfillPanel(); scheduleBackfillPoll();
+    }).catch(function () { scheduleBackfillPoll(); });
+  }
+  function backfillReportRows(rep) {
+    return (rep && rep.results ? rep.results : []).map(function (r) {
+      return {
+        date: r.date || '', time: '', data_date: r.date || '', spec: r.spec || '', category: r.category || '', market: r.market || '',
+        source: r.source || '', origin: 'auto', source_url: r.source_url || '', contract: r.contract || null,
+        price: r.price, price_low: null, price_high: null, price_avg: r.price_avg !== undefined ? r.price_avg : r.price,
+        change: r.change, unit: r.unit || '', currency: r.unit === 'USD/吨' ? 'USD' : 'CNY',
+        fetched_at: rep.generated_at || '', status: r.status || '', note: r.note || '',
+        volume: r.volume, open_interest: r.open_interest
+      };
+    });
+  }
+  function exportBackfill(format) {
+    var rep = (state.backfill && state.backfill.report) || state.backfillReport;
+    if (!rep) { toast('暂无历史补抓结果可导出', 3200); return; }
+    var rows = backfillReportRows(rep);
+    if (!rows.length) { toast('补抓报告中暂无每日结果可导出', 3200); return; }
+    var base = '历史补抓结果_' + ((rep.range && rep.range.start) || '') + '_' + ((rep.range && rep.range.end) || '') + '_' + todayStr();
+    if (format === 'csv') {
+      AlExport.exportCsv(rows, base + '.csv');
+      toast('已导出历史补抓结果 CSV（' + rows.length + ' 条）', 3600);
+    } else {
+      var ok = AlExport.exportXlsx(rows, base + '.xlsx', { scope: '历史补抓结果（' + rows.length + ' 条，范围 ' + ((rep.range && rep.range.start) || '') + ' ~ ' + ((rep.range && rep.range.end) || '') + '）', exported_at: nowIso() });
+      if (ok) toast('已导出历史补抓结果 Excel（' + rows.length + ' 条）', 3600);
+    }
+  }
+  function initBackfill() {
+    loadBackfillState();
+    setBackfillDefaults();
+    ['bfStart', 'bfEnd'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      el.addEventListener('change', function () { state.backfill[id === 'bfStart' ? 'start_date' : 'end_date'] = this.value; saveBackfillState(); });
+    });
+    ['bfSourceShfe', 'bfSourceCcmn', 'bfSourceMetalcharts'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      el.addEventListener('change', function () { state.backfill.sources = selectedBackfillSources(); saveBackfillState(); });
+    });
+    if ($('btnBfDryRun')) $('btnBfDryRun').onclick = function () { triggerBackfill(true); };
+    if ($('btnBfStart')) $('btnBfStart').onclick = function () { triggerBackfill(false); };
+    if ($('btnBfExportCsv')) $('btnBfExportCsv').onclick = function () { exportBackfill('csv'); };
+    if ($('btnBfExportXlsx')) $('btnBfExportXlsx').onclick = function () { exportBackfill('xlsx'); };
+    renderBackfillPanel();
+    var b = state.backfill || {};
+    if ((b.state === 'queued' || b.state === 'running') && state.refreshCfg && state.refreshCfg.endpoint) scheduleBackfillPoll();
+  }
+
   /* ---------------- 导出统一入口 ---------------- */
   function exportAllCsv() {
     var rows = state.all.slice().sort(recordSortRecent);
@@ -1150,7 +1448,7 @@
   function exportTrendPng() {
     var series = currentTrendSeries();
     if (!series.datasets.length) { toast('当前趋势图没有可导出的数据'); return; }
-    if (AlCharts.exportTrendPng(series, '铝价趋势_' + series.spec + '_' + (series.maxDate || todayStr()) + '.png')) toast('已导出趋势图 PNG（含标题、图例、日期范围与单位）');
+    if (AlCharts.exportTrendPng(series, '铝价趋势_' + modeLabel(state.trend.mode) + '_' + (series.maxDate || todayStr()) + '.png')) toast('已导出趋势图 PNG（含标题、图例、日期范围与单位）');
   }
   function exportDashboardPng() {
     var items = latestKpis();
@@ -1162,8 +1460,8 @@
       dateStamp: todayStr(),
       scopeText: '自动记录 ' + state.auto.length + ' 条 · 人工记录 ' + state.manual.length + ' 条，历史永久保留',
       rangeText: '数据更新：' + (latest ? fmtDateTime(latest) : '—'),
-      specLabel: (state.trend.spec || '—') + '（' + (state.trend.category || '—') + '）',
-      trendRangeText: series.minDate && series.maxDate ? (series.minDate + ' ~ ' + series.maxDate + ' · 单位：' + (series.unit || '—')) : '暂无数据',
+      specLabel: modeLabel(state.trend.mode) + (state.trend.mode === 'compare' ? '' : '（按来源分线）'),
+      trendRangeText: series.minDate && series.maxDate ? (series.minDate + ' ~ ' + series.maxDate + ' · 单位：' + ((series.units && series.units.length ? series.units.join(' / ') : series.unit) || '—')) : '暂无数据',
       trendSeries: series,
       kpis: items.map(function (k) {
         var chg = k.change;
@@ -1524,6 +1822,7 @@
     initExportMenus();
     loadAll().then(function () {
       initRefresh();
+      initBackfill();
       renderAll();
     }).catch(function (e) {
       console.error(e);
@@ -1541,7 +1840,9 @@
     renderAll: renderAll,
     switchTab: switchTab,
     triggerRefresh: triggerRefresh,
+    triggerBackfill: triggerBackfill,
     exportDashboardPng: exportDashboardPng,
-    exportTrendPng: exportTrendPng
+    exportTrendPng: exportTrendPng,
+    exportBackfill: exportBackfill
   };
 })();

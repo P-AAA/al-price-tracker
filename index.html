@@ -7,17 +7,17 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e5a52'/%3E%3Cpath d='M9 23v-8M16 23V9M23 23v-9' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root{
-    --bg:#f3f4f1; --surface:#ffffff; --surface-2:#f8f9f7; --line:#e2e6e1; --line-strong:#cdd4ce;
-    --ink:#171b19; --muted:#65706a; --faint:#8b948f;
-    --accent:#0e5a52; --accent-hover:#0a463f; --accent-soft:#e4efed;
-    --up:#c03a2b; --down:#187a55; --warn:#a95b12; --danger:#b3261e; --info:#2c5f8a;
-    --manual:#5b3f96; --manual-bg:#efeaf9;
-    --radius:12px; --shadow:0 1px 2px rgba(20,30,25,.05), 0 6px 20px rgba(20,30,25,.035);
-    --focus:0 0 0 3px rgba(14,90,82,.22);
+    --bg:#f4f6f9; --surface:#ffffff; --surface-2:#f8fafc; --line:#d5dce6; --line-strong:#b8c3d1;
+    --ink:#0f1b2d; --muted:#475569; --faint:#64748b;
+    --accent:#1d4ed8; --accent-hover:#1e40af; --accent-soft:#e8efff;
+    --up:#dc2626; --down:#2563eb; --warn:#b45309; --danger:#dc2626; --info:#1d4ed8;
+    --manual:#6d28d9; --manual-bg:#f1ebff;
+    --radius:12px; --shadow:0 1px 2px rgba(15,27,45,.06), 0 6px 18px rgba(15,27,45,.05); --body:#1f2937;
+    --focus:0 0 0 3px rgba(29,78,216,.24);
   }
   *{box-sizing:border-box}
   html{-webkit-text-size-adjust:100%}
-  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--body);font:450 14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-x:hidden}
   button,input,select{font:inherit;color:inherit}
   button{cursor:pointer}
   a{color:var(--accent)}
@@ -34,7 +34,7 @@
   .header-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-top:14px;padding-bottom:14px;flex-wrap:wrap}
   .brand{display:flex;align-items:center;gap:11px;min-width:0}
   .brand-mark{width:38px;height:38px;border-radius:9px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
-  .brand h1{margin:0;font-size:19px;line-height:1.25;font-weight:650;letter-spacing:.01em}
+  .brand h1{margin:0;font-size:19px;line-height:1.25;font-weight:750;color:var(--ink);letter-spacing:.01em}
   .brand .sub{margin:2px 0 0;color:var(--muted);font-size:12px;line-height:1.4}
   .header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .menu-wrap{position:relative}
@@ -44,9 +44,9 @@
   .menu .sep{height:1px;background:var(--line);margin:4px 6px}
 
   /* buttons */
-  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);color:var(--ink);font-size:13px;font-weight:500;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
-  .btn:hover{background:var(--surface-2);border-color:#aeb8b1}
-  .btn:active{background:#eef1ee}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);color:var(--ink);font-size:13px;font-weight:600;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+  .btn:hover{background:var(--surface-2);border-color:#94a3b8}
+  .btn:active{background:#eef2f7}
   .btn[disabled]{opacity:.55;cursor:not-allowed}
   .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   .btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
@@ -93,7 +93,7 @@
   /* section heads */
   .section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:20px 0 10px;flex-wrap:wrap}
   .section-head:first-child{margin-top:0}
-  .section-head h2{margin:0;font-size:16px;font-weight:650}
+  .section-head h2{margin:0;font-size:16px;font-weight:750;color:var(--ink)}
   .section-head h3{margin:0;font-size:14.5px;font-weight:650}
   .hint{color:var(--muted);font-size:12.5px;margin:0}
   .section-head p.hint{margin-top:3px;max-width:80ch}
@@ -105,7 +105,7 @@
   .kpi .k-name{font-size:12.5px;color:var(--muted);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .kpi .k-tag{font-size:11px;border-radius:999px;padding:1px 7px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
   .kpi .k-tag.manual{background:var(--manual-bg);border-color:#dcd0f1;color:var(--manual)}
-  .kpi .k-value{font-size:25px;font-weight:680;line-height:1.2;letter-spacing:-.01em;display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
+  .kpi .k-value{font-size:25px;font-weight:750;color:var(--ink);line-height:1.2;letter-spacing:-.01em;display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
   .kpi .k-value .unit{font-size:12px;font-weight:500;color:var(--muted)}
   .kpi .k-change{font-size:13px;font-weight:600;margin-top:4px;min-height:19px}
   .kpi .k-foot{font-size:11.5px;color:var(--muted);margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
@@ -115,7 +115,7 @@
   /* cards */
   .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);margin-bottom:16px}
   .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-  .card-head h2,.card-head h3{margin:0;font-size:15px;font-weight:650}
+  .card-head h2,.card-head h3{margin:0;font-size:15px;font-weight:750;color:var(--ink)}
   .trend-card{overflow:visible}
   .trend-toolbar{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:2px 0 12px;position:relative}
   .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;overflow:hidden;background:var(--surface);flex:0 0 auto}
@@ -135,7 +135,7 @@
   .ms-panel input{width:16px;height:16px;accent-color:var(--accent)}
   .ms-panel .meta{color:var(--muted);font-size:11.5px;margin-left:auto;white-space:nowrap}
 
-  .chart-wrap{position:relative;height:390px;width:100%}
+  .chart-wrap{position:relative;height:400px;width:100%}
   .chart-wrap canvas{width:100%!important;height:100%!important;display:block;touch-action:pan-y}
   .chart-empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--muted);font-size:13px;background:rgba(255,255,255,.82)}
   .chart-empty.show{display:flex}
@@ -143,10 +143,10 @@
 
   /* badges */
   .badge{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.65;white-space:nowrap}
-  .badge.ok{color:#17603b;background:#e6f3ea}
-  .badge.suspect{color:#8a4a0c;background:#fbefdd}
-  .badge.stale{color:#4d5a64;background:#eceff2}
-  .badge.failed{color:var(--danger);background:#fbe8e6}
+  .badge.ok{color:#1e40af;background:#dbeafe}
+  .badge.suspect{color:#8a4a0c;background:#fef3c7}
+  .badge.stale{color:#475569;background:#e2e8f0}
+  .badge.failed{color:var(--danger);background:#fee2e2}
   .badge.manual{color:var(--manual);background:var(--manual-bg)}
   .badge.auto{color:var(--accent);background:var(--accent-soft)}
 
@@ -154,9 +154,9 @@
   .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
   table{border-collapse:collapse;width:100%;min-width:1080px;font-size:12.8px}
   th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;vertical-align:middle}
-  th{background:var(--surface-2);font-weight:600;color:#3f4a44;position:sticky;top:0;z-index:1;font-size:12px}
+  th{background:var(--surface-2);font-weight:600;color:#334155;position:sticky;top:0;z-index:1;font-size:12px}
   tbody tr:last-child td{border-bottom:0}
-  tbody tr:hover{background:#fafbf9}
+  tbody tr:hover{background:#f8fafc}
   td.note-cell{white-space:normal;min-width:180px;max-width:300px;color:var(--muted);font-size:12px}
   .src-link{color:var(--accent);text-decoration:none;font-size:12;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;display:inline-block;vertical-align:bottom}
   .src-link:hover{text-decoration:underline}
@@ -182,7 +182,7 @@
   .export-toolbar{margin-top:12px}
   .toolbar-sep{width:1px;height:24px;background:var(--line);margin:0 2px}
   .storage-note{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;margin:10px 0 12px;line-height:1.65}
-  .storage-note code{background:#eef1ee;padding:1px 5px;border-radius:4px;font-size:11.5px}
+  .storage-note code{background:#eef2f7;padding:1px 5px;border-radius:4px;font-size:11.5px}
 
   /* manual form */
   .form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -201,7 +201,7 @@
   /* footer */
   .site-footer{border-top:1px solid var(--line);margin-top:26px;padding-top:16px;color:var(--muted);font-size:12px;line-height:1.75}
   .site-footer b{color:var(--ink)}
-  .site-footer code{background:#e9edea;padding:1px 5px;border-radius:4px}
+  .site-footer code{background:#eef2f7;padding:1px 5px;border-radius:4px}
 
   /* dialog */
   dialog{border:0;border-radius:14px;padding:0;width:min(640px,calc(100vw - 24px));max-height:88vh;background:var(--surface);color:var(--ink);box-shadow:0 24px 70px rgba(10,20,15,.28);overflow:hidden}
@@ -216,8 +216,39 @@
   .icon-btn{width:44px;height:44px;border:0;background:transparent;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
   .icon-btn:hover{background:var(--surface-2)}
 
-  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);background:#1c2421;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:120;max-width:calc(100vw - 28px);text-align:center}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px);background:#0f1b2d;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:120;max-width:calc(100vw - 28px);text-align:center}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  .field label,.inline-field{font-weight:550;color:#334155}
+  .trend-legend-tip{color:var(--muted);font-size:12px;margin-top:2px}
+
+  /* history backfill */
+  .backfill-card{margin-top:18px}
+  .backfill-note{color:var(--muted);font-size:12.5px;line-height:1.7;margin:0 0 12px}
+  .bf-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end}
+  .bf-grid .field input{min-height:44px;width:100%;border:1px solid var(--line-strong);border-radius:9px;padding:0 10px;background:var(--surface);color:var(--ink)}
+  .bf-sources{grid-column:span 2;display:flex;flex-direction:column;gap:6px}
+  .bf-sources-title{font-size:11.5px;color:#334155;font-weight:550}
+  .bf-source{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--body);padding:5px 7px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+  .bf-source input{margin-top:2px;width:16px;height:16px;accent-color:var(--accent)}
+  .bf-source small{display:block;color:var(--muted);font-size:11.5px;line-height:1.45}
+  .bf-actions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .bf-status{grid-column:1/-1;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--surface-2);font-size:12.5px;color:var(--body);line-height:1.65}
+  .bf-status[hidden]{display:none}
+  .bf-status strong{color:var(--ink)}
+  .bf-stats{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px}
+  .bf-stats span{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 9px;font-size:12px;color:#334155}
+  .bf-stats b{color:var(--ink)}
+  .bf-days{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:10px}
+  .bf-day{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);font-size:12px;line-height:1.55}
+  .bf-day .d-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;color:var(--ink)}
+  .bf-day .d-body{color:var(--muted);margin-top:2px;word-break:break-word}
+  .bf-badge{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:650}
+  .bf-badge.success,.bf-badge.ok{color:#1e40af;background:#dbeafe}
+  .bf-badge.non_trading,.bf-badge.duplicate{color:#475569;background:#e2e8f0}
+  .bf-badge.no_data,.bf-badge.limited{color:#92400e;background:#fef3c7}
+  .bf-badge.failed,.bf-badge.unsupported{color:#b91c1c;background:#fee2e2}
+  .bf-subhead{font-size:13px;font-weight:700;color:var(--ink);margin:14px 0 4px}
 
   /* responsive */
   @media(max-width:1120px){
@@ -236,7 +267,10 @@
     .kpi{padding:12px}
     .kpi .k-value{font-size:21px}
     .kpi .k-name{white-space:normal;line-height:1.3;min-height:32px;display:flex;align-items:center}
-    .chart-wrap{height:340px}
+    .chart-wrap{height:350px}
+    .bf-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .bf-sources{grid-column:1/-1}
+    .bf-days{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
     .filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
     .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .form-grid .span4,.form-actions{grid-column:span 2}
@@ -339,7 +373,7 @@
       <div class="card-head">
         <div>
           <h2>价格趋势</h2>
-          <p class="hint" id="trendSub">同一品种与类别内按来源分线，不同价格类别不混合。</p>
+          <p class="hint" id="trendSub">沪铝期货 · 按来源分线；人工补录作为独立来源参与，不同价格类别不混合，缺失日期不插值。</p>
         </div>
         <button class="btn sm" id="btnTrendPng" type="button">导出趋势图 PNG</button>
       </div>
@@ -350,11 +384,12 @@
           <button type="button" data-range="90">90天</button>
           <button type="button" data-range="all">全部</button>
         </div>
-        <label class="inline-field">品种
-          <select id="trendSpec" aria-label="趋势图品种"></select>
-        </label>
-        <label class="inline-field" id="trendCatWrap">类别
-          <select id="trendCategory" aria-label="趋势图类别"></select>
+        <label class="inline-field">品种模式
+          <select id="trendMode" aria-label="趋势图品种模式">
+            <option value="shfe">沪铝期货</option>
+            <option value="ccmn">长江 A00 铝</option>
+            <option value="compare">铝价综合对比</option>
+          </select>
         </label>
         <div class="ms" id="sourceMs">
           <button type="button" class="ms-btn" id="sourceMsBtn" aria-expanded="false" aria-haspopup="true">
@@ -480,11 +515,42 @@
       <div id="historyList"></div>
       <div class="pager" id="historyPager"></div>
     </div>
+
+    <div class="card backfill-card" id="backfillCard">
+      <div class="card-head">
+        <div>
+          <h3>历史数据补抓</h3>
+          <p class="hint">按日期范围补抓历史行情，仅补抓真实公开数据；补抓结果自动进入历史数据体系并参与 7/30/90/全部趋势。</p>
+        </div>
+        <div class="toolbar">
+          <button class="btn sm" id="btnBfExportCsv" type="button">导出补抓结果 CSV</button>
+          <button class="btn sm" id="btnBfExportXlsx" type="button">导出补抓结果 Excel</button>
+        </div>
+      </div>
+      <p class="backfill-note">SHFE：使用上海期货交易所公开日行情逐日抓取，周末与无行情日自动跳过，不记为失败；CCMN：公开首页只有当前挂牌价，历史接口需登录，<b>不支持历史补抓</b>，保留每日自动抓取；MetalCharts：历史接口需 API Key（当前未配置时明确标记受限，不生成虚假数据）。写入前自动备份，且不覆盖已有有效记录、不修改人工补录数据。</p>
+      <div class="bf-grid">
+        <div class="field"><label for="bfStart">开始日期</label><input type="date" id="bfStart"></div>
+        <div class="field"><label for="bfEnd">结束日期</label><input type="date" id="bfEnd"></div>
+        <div class="bf-sources">
+          <span class="bf-sources-title">数据来源选择</span>
+          <label class="bf-source"><input type="checkbox" id="bfSourceShfe" value="shfe_al" checked><span><b>SHFE 沪铝期货</b><small>支持历史补抓 · 官方日行情逐日抓取</small></span></label>
+          <label class="bf-source"><input type="checkbox" id="bfSourceCcmn" value="ccmn_a00"><span><b>CCMN 长江现货 A00铝</b><small>不支持历史补抓 · 历史接口需登录，已保留每日抓取</small></span></label>
+          <label class="bf-source"><input type="checkbox" id="bfSourceMetalcharts" value="metalcharts_ali"><span><b>MetalCharts 铝基准价</b><small>受 API Key 限制 · 未配置时只报告限制，不写入数据</small></span></label>
+        </div>
+        <div class="bf-actions">
+          <button class="btn" id="btnBfDryRun" type="button">预检（dry-run）</button>
+          <button class="btn primary" id="btnBfStart" type="button">开始补抓</button>
+          <span class="hint" id="bfConfigHint"></span>
+        </div>
+        <div class="bf-status" id="bfStatus" hidden aria-live="polite"></div>
+      </div>
+      <div id="bfReport"></div>
+    </div>
   </section>
 
   <footer class="site-footer">
     <div><b>数据来源：</b>主源 SHFE 沪铝期货（上海期货交易所官方日行情，主力合约结算价/收盘价）；CCMN 长江现货 A00铝（长江铝业网公开页面，区间价/均价/涨跌）；备援 MetalCharts（symbol=ALI，API key 仅存于 GitHub Secrets）；人工补录（Mysteel 衢州元立插边板、废铝回收价、云金属展示价等，<b>不自动抓取 Mysteel</b>）。</div>
-    <div>数据文件 <code>data/al_price.json</code>（自动抓取，永久保留）、<code>data/manual_prices.json</code>（人工底稿）、<code>data/last_run.json</code>（最近一次抓取摘要）。不同价格类别不混合计算；每条记录均可通过来源与来源链接追溯。</div>
+    <div>数据文件 <code>data/al_price.json</code>（自动抓取，永久保留）、<code>data/manual_prices.json</code>（人工底稿）、<code>data/last_run.json</code>（最近一次抓取摘要）、<code>data/history_backfill.json</code>（最近一次历史补抓报告）。不同价格类别不混合计算；每条记录均可通过来源与来源链接追溯。</div>
   </footer>
 </div>
 

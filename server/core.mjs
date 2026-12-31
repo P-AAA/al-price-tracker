@@ -25,6 +25,7 @@ function cfg(env) {
     repo: env.REPO_NAME || 'al-price-tracker',
     branch: env.BRANCH || 'main',
     workflow: env.WORKFLOW_FILE || 'fetch-price.yml',
+    backfillWorkflow: env.BACKFILL_WORKFLOW_FILE || 'backfill-history.yml',
     apiBase: (env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, ''),
     rawBase: (env.RAW_BASE || 'https://raw.githubusercontent.com').replace(/\/+$/, ''),
     cooldown: Math.max(0, Number(env.COOLDOWN_SECONDS || 60)),
@@ -82,8 +83,9 @@ async function github(path, c, fetchImpl, options) {
   return fetchImpl(c.apiBase + path, opts);
 }
 
-async function listRuns(c, fetchImpl, limit) {
-  const path = `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/actions/workflows/${encodeURIComponent(c.workflow)}/runs?per_page=${limit || 5}`;
+async function listRuns(c, fetchImpl, limit, workflowFile) {
+  const wf = workflowFile || c.workflow;
+  const path = `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/actions/workflows/${encodeURIComponent(wf)}/runs?per_page=${limit || 5}`;
   const resp = await github(path, c, fetchImpl, { method: 'GET' });
   if (!resp.ok) {
     let msg = 'GitHub API HTTP ' + resp.status;
@@ -133,7 +135,7 @@ export async function handleRequest(request, env, fetchImpl) {
   }
 
   if (path === '/health' || path === '/') {
-    return json({ ok: true, configured: !!c.token, repo: `${c.owner}/${c.repo}`, workflow: c.workflow, branch: c.branch }, 200, cors);
+    return json({ ok: true, configured: !!c.token, repo: `${c.owner}/${c.repo}`, workflow: c.workflow, backfill_workflow: c.backfillWorkflow, branch: c.branch }, 200, cors);
   }
 
   if (!c.token) {
@@ -144,11 +146,13 @@ export async function handleRequest(request, env, fetchImpl) {
     if (path === '/status' && request.method === 'GET') {
       const runId = url.searchParams.get('run_id');
       const since = url.searchParams.get('since');
+      const kind = url.searchParams.get('workflow') === 'backfill' ? 'backfill' : 'fetch';
+      const wf = kind === 'backfill' ? c.backfillWorkflow : c.workflow;
       let run = null;
       if (runId) {
         run = normalizeRun(await getRun(c, f, runId));
       } else {
-        const runs = await listRuns(c, f, 5);
+        const runs = await listRuns(c, f, 5, wf);
         if (since) {
           const sinceMs = Date.parse(since);
           const minMs = isNaN(sinceMs) ? 0 : sinceMs - 15000;
@@ -209,7 +213,75 @@ export async function handleRequest(request, env, fetchImpl) {
       }, 200, cors);
     }
 
-    return json({ ok: false, error: 'not_found', message: '未知接口，可用：GET /health、GET /status、POST /refresh' }, 404, cors);
+    if (path === '/backfill' && request.method === 'POST') {
+      let body = {};
+      try { body = await request.json(); } catch (e) { body = {}; }
+      const start = String(body.start_date || '').trim();
+      const end = String(body.end_date || '').trim();
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+      if (!dateRe.test(start) || !dateRe.test(end)) {
+        return json({ ok: false, error: 'invalid_dates', message: '日期格式必须为 YYYY-MM-DD' }, 400, cors);
+      }
+      const startMs = Date.parse(start + 'T00:00:00Z');
+      const endMs = Date.parse(end + 'T00:00:00Z');
+      if (isNaN(startMs) || isNaN(endMs) || startMs > endMs) {
+        return json({ ok: false, error: 'invalid_dates', message: '开始日期不能晚于结束日期' }, 400, cors);
+      }
+      if (endMs - startMs > 366 * 86400000) {
+        return json({ ok: false, error: 'range_too_large', message: '单次补抓范围最多 366 天' }, 400, cors);
+      }
+      const sources = String(body.sources || 'shfe_al').split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9_]+$/i.test(s)).join(',') || 'shfe_al';
+      const dryRun = body.dry_run === true || body.dry_run === 'true';
+      const key = `${c.owner}/${c.repo}/backfill`;
+      const now = Date.now();
+      const [bfRuns, fetchRuns] = await Promise.all([
+        listRuns(c, f, 3, c.backfillWorkflow),
+        listRuns(c, f, 3, c.workflow).catch(() => [])
+      ]);
+      const active = bfRuns.concat(fetchRuns).find((r) => ACTIVE_STATUSES.includes(r.status));
+      if (active) {
+        return json({ ok: false, error: 'already_running', run: normalizeRun(active), message: '已有抓取或补抓任务正在运行，不会重复启动' }, 409, cors);
+      }
+      const mem = dispatchMemory.get(key) || 0;
+      if (c.cooldown > 0 && now - mem < c.cooldown * 1000) {
+        return json({ ok: false, error: 'already_running', message: '已有补抓任务正在提交或运行，不会重复启动' }, 409, cors);
+      }
+      if (c.cooldown > 0 && bfRuns[0] && bfRuns[0].created_at) {
+        const age = now - Date.parse(bfRuns[0].created_at);
+        if (!isNaN(age) && age >= 0 && age < c.cooldown * 1000) {
+          const retry = Math.ceil((c.cooldown * 1000 - age) / 1000);
+          return json({ ok: false, error: 'cooldown', retry_after: retry, run: normalizeRun(bfRuns[0]), message: `距上次补抓不足 ${c.cooldown} 秒，请 ${retry} 秒后再试` }, 429, cors);
+        }
+      }
+      dispatchMemory.set(key, now);
+      const dispatchStart = Date.now();
+      const prevIds = new Set(bfRuns.map((r) => r.id));
+      const resp = await github(
+        `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/actions/workflows/${encodeURIComponent(c.backfillWorkflow)}/dispatches`,
+        c, f,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: c.branch, inputs: { start_date: start, end_date: end, sources, dry_run: dryRun ? 'true' : 'false' } }) }
+      );
+      if (!resp.ok) {
+        let msg = 'GitHub API HTTP ' + resp.status;
+        try { const b = await resp.json(); if (b && b.message) msg = b.message; } catch (e) {}
+        return json({ ok: false, error: 'dispatch_failed', message: '触发历史补抓工作流失败：' + msg }, 502, cors);
+      }
+      let run = null;
+      for (let i = 0; i < 6; i++) {
+        await sleep(500);
+        const runs = await listRuns(c, f, 5, c.backfillWorkflow).catch(() => []);
+        const fresh = runs.find((r) => !prevIds.has(r.id) && Date.parse(r.created_at || 0) >= dispatchStart - 5000);
+        if (fresh) { run = normalizeRun(fresh); break; }
+      }
+      return json({
+        ok: true, run, run_id: run ? run.id : null, run_url: run ? run.html_url : '',
+        dispatched_at: new Date(dispatchStart).toISOString(),
+        dry_run: dryRun,
+        message: run ? '历史补抓任务已提交，正在排队/运行' : '历史补抓任务已提交，等待 GitHub Actions 接单'
+      }, 200, cors);
+    }
+
+    return json({ ok: false, error: 'not_found', message: '未知接口，可用：GET /health、GET /status、POST /refresh、POST /backfill' }, 404, cors);
   } catch (err) {
     const status = err && (err.status === 404 || err.status === 403) ? 502 : 502;
     const msg = err && err.message ? err.message : '内部错误';

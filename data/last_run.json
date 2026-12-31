@@ -1,10 +1,10 @@
 {
   "date": "2026-12-31",
-  "trigger": "manual",
-  "run_id": "52920680312",
-  "run_url": "https://github.com/P-AAA/al-price-tracker/actions/runs/52920680312",
-  "started_at": "2026-12-31T15:05:40+08:00",
-  "finished_at": "2026-12-31T15:05:43+08:00",
+  "trigger": "schedule",
+  "run_id": "",
+  "run_url": "",
+  "started_at": "2026-12-31T14:41:10+08:00",
+  "finished_at": "2026-12-31T14:41:11+08:00",
   "status": "partial",
   "summary": {
     "auto_sources": 3,
@@ -24,13 +24,13 @@
       "category": "期货",
       "market": "上海期货交易所",
       "status": "ok",
-      "price_avg": 17790.0,
+      "price_avg": 17830.0,
       "price_low": null,
       "price_high": null,
-      "change": -40.0,
-      "data_date": "2026-12-31",
+      "change": -175.0,
+      "data_date": "2026-12-30",
       "unit": "元/吨",
-      "source_url": "https://www.shfe.com.cn/data/tradedata/future/dailydata/kx20261231.dat",
+      "source_url": "https://www.shfe.com.cn/data/tradedata/future/dailydata/kx20261230.dat",
       "note": "沪铝主力合约 al2703 结算价"
     },
     {
