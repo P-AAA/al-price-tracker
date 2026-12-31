@@ -26,6 +26,7 @@ permissions:
   contents: write
 
 concurrency:
+  # 与每日抓取共用同一并发组，避免历史补抓与定时/立即刷新同时写 data/al_price.json
   group: fetch-aluminum-price
   cancel-in-progress: false
 
