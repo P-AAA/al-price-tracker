@@ -11,7 +11,7 @@
     "price_field": "SETTLEMENTPRICE",
     "open_interest": 292784.0,
     "volume": 189850.0,
-    "fetched_at": "2026-12-31T13:33:52+08:00",
+    "fetched_at": "2026-12-31T13:36:52+08:00",
     "status": "ok",
     "note": "当日无可用行情，取最近交易日数据（数据日期 2026-12-30）"
   }
