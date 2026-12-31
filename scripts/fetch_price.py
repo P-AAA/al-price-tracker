@@ -277,7 +277,65 @@ def cross_source_check(records: list[dict], today_str: str, threshold: float, so
                 r["note"] = (r.get("note") + "；" if r.get("note") else "") + detail
 
 
-def run(today: _dt.date, data_file: Path, dry_run: bool = False):
+def build_last_run(today_str: str, fetched_at: str, trigger: str, auto_sources: list[dict],
+                   today_results: list[dict], actions: dict, total_records: int):
+    """生成本次运行摘要 data/last_run.json（供看板展示刷新结果与各来源状态）。"""
+    now = _dt.datetime.now(BEIJING_TZ)
+    sources = []
+    for r in today_results:
+        sources.append({
+            "source_id": r.get("source_id") or "",
+            "source": r.get("source") or "",
+            "spec": r.get("spec") or "",
+            "category": r.get("category") or "",
+            "market": r.get("market") or "",
+            "status": r.get("status") or "failed",
+            "price_avg": r.get("price_avg"),
+            "price_low": r.get("price_low"),
+            "price_high": r.get("price_high"),
+            "change": r.get("change"),
+            "data_date": r.get("data_date"),
+            "unit": r.get("unit"),
+            "source_url": r.get("source_url") or "",
+            "note": r.get("note") or "",
+        })
+    counts = {"ok": 0, "suspect": 0, "stale": 0, "failed": 0}
+    for r in today_results:
+        st = r.get("status") or "failed"
+        counts[st] = counts.get(st, 0) + 1
+    if counts["failed"] == 0 and counts["stale"] == 0:
+        run_status = "success"
+    elif counts["failed"] == len(today_results) and len(today_results) > 0:
+        run_status = "failed"
+    else:
+        run_status = "partial"
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    run_url = f"{server}/{repo}/actions/runs/{run_id}" if (run_id and repo) else ""
+    return {
+        "date": today_str,
+        "trigger": trigger,
+        "run_id": run_id,
+        "run_url": run_url,
+        "started_at": fetched_at,
+        "finished_at": iso_now(now),
+        "status": run_status,
+        "summary": {
+            "auto_sources": len(auto_sources),
+            "new_records": actions.get("appended", 0),
+            "duplicate_records": actions.get("updated", 0),
+            "failed_sources": counts.get("failed", 0),
+            "stale_sources": counts.get("stale", 0),
+            "suspect_sources": counts.get("suspect", 0),
+            "ok_sources": counts.get("ok", 0),
+            "total_records": total_records,
+        },
+        "sources": sources,
+    }
+
+
+def run(today: _dt.date, data_file: Path, dry_run: bool = False, last_run_file: Path | None = None):
     now = _dt.datetime.now(BEIJING_TZ)
     fetched_at = iso_now(now)
     today_str = today.isoformat()
@@ -356,14 +414,18 @@ def run(today: _dt.date, data_file: Path, dry_run: bool = False):
     statuses = {}
     for r in today_results:
         statuses[r.get("status")] = statuses.get(r.get("status"), 0) + 1
+    trigger = os.environ.get("FETCH_TRIGGER", "schedule")
+    last_run = build_last_run(today_str, fetched_at, trigger, auto_sources, today_results, actions, len(records))
     print(f"[SUMMARY] {today_str} 自动来源 {len(auto_sources)} 个；写入 {len(today_results)} 条"
-          f"（新增 {actions['appended']}，更新 {actions['updated']}）；状态分布 {statuses}；"
-          f"历史记录 {before_count} → {len(records)} 条（永久保留，不自动删除）")
+          f"（新增 {actions['appended']}，重复更新 {actions['updated']}）；状态分布 {statuses}；"
+          f"失败来源 {last_run['summary']['failed_sources']} 个；历史记录 {before_count} → {len(records)} 条（永久保留，不自动删除）")
 
     if dry_run:
         print("[DRY-RUN] 未写入文件")
         return 0
     atomic_write_json(data_file, records)
+    if last_run_file is not None:
+        atomic_write_json(last_run_file, last_run)
     return 0
 
 
@@ -372,12 +434,13 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="只抓取与打印结果，不写入 data/al_price.json")
     parser.add_argument("--data-file", default=str(DATA_FILE), help="数据文件路径（默认 data/al_price.json）")
     parser.add_argument("--date", default="", help="覆盖运行日期 YYYY-MM-DD（仅调试用）")
+    parser.add_argument("--last-run-file", default=str(ROOT / "data" / "last_run.json"), help="运行摘要文件路径")
     args = parser.parse_args()
     if args.date:
         today = _dt.date.fromisoformat(args.date)
     else:
         today = beijing_today()
-    return run(today, Path(args.data_file), dry_run=args.dry_run)
+    return run(today, Path(args.data_file), dry_run=args.dry_run, last_run_file=Path(args.last_run_file))
 
 
 if __name__ == "__main__":
