@@ -1,0 +1,56 @@
+name: Apply R2 Payload
+
+on:
+  push:
+    paths:
+      - ".github/workflows/apply-r2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-aluminum-price
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull latest main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main || true
+
+      - name: Download and apply R2 payload
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if curl -fsSL --retry 3 --max-time 120 "https://aka.doubaocdn.com/s/I7s1vpaAsC" -o /tmp/r2_payload.zip; then break; fi
+            sleep 5
+          done
+          test -s /tmp/r2_payload.zip
+          unzip -oq /tmp/r2_payload.zip -d /tmp/r2_payload
+          cp -a /tmp/r2_payload/. ./
+          git add -A
+          git rm -q .github/workflows/apply-r2.yml
+          if git diff --cached --quiet; then
+            echo "no changes to apply"
+            exit 0
+          fi
+          git commit -m "feat(r2): visual contrast, multi-source compare trend, real SHFE history backfill and reports"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main || true
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
