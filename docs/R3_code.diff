@@ -1,0 +1,612 @@
+--- /home/user/Doubao/chats/al-price-tracker_backup_20261231_163608_before_r3/charts.js	2026-12-31 15:39:51.550915000 +0800
++++ charts.js	2026-12-31 16:41:55.635911000 +0800
+@@ -3,11 +3,10 @@
+   'use strict';
+ 
+   var mainChart = null;
+-  var PALETTE = ['#2563eb', '#ea580c', '#7c3aed', '#0891b2', '#db2777', '#ca8a04', '#4f46e5', '#be123c', '#0369a1', '#9a3412'];
++  var PALETTE = ['#2563eb', '#ea580c', '#7c3aed', '#0891b2', '#db2777', '#ca8a04', '#4f46e5', '#be123c', '#0369a1', '#9a3412', '#a21caf', '#b45309', '#475569'];
+   var colorMap = {};
+   var STATUS_TEXT = { ok: '正常', suspect: '存疑', stale: '滞后', failed: '失败' };
+   var FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+-  var MODE_LABELS = { shfe: '沪铝期货', ccmn: '长江 A00 铝', compare: '铝价综合对比' };
+ 
+   function $(id) { return document.getElementById(id); }
+   function num(v) { var n = Number(v); return (v === null || v === undefined || v === '' || isNaN(n)) ? null : n; }
+@@ -27,22 +26,47 @@
+     for (var i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+     return Math.abs(h);
+   }
++  function sourceKnownColor(source) {
++    if (/SHFE|沪铝期货/i.test(source)) return '#2563eb';
++    if (/CCMN|长江/i.test(source)) return '#ea580c';
++    if (/MetalCharts|基准/i.test(source)) return '#7c3aed';
++    if (/人工/.test(source)) return '#0891b2';
++    return '';
++  }
++  function curveKeyOf(r) {
++    return [r.source || '未知来源', r.spec || '', r.category || '', r.market || '', r.unit || ''].join('|');
++  }
++  function buildColorRegistry(records) {
++    // 对全部有效记录生成固定颜色注册表，确保筛选/勾选/切换时间范围后同一曲线颜色不漂移且不同曲线颜色不同
++    var seen = {}, keys = [];
++    records.forEach(function (r) { var k = curveKeyOf(r); if (!seen[k]) { seen[k] = 1; keys.push(k); } });
++    function priority(k) {
++      var parts = k.split('|'); var src = parts[0];
++      if (/SHFE|沪铝期货/i.test(src)) return 0;
++      if (/CCMN|长江/i.test(src)) return 1;
++      if (/MetalCharts|基准/i.test(src)) return 2;
++      if (/人工|Mysteel|衢州|云金属|废铝/i.test(src)) return 3;
++      return 4;
++    }
++    keys.sort(function (a, b) { var pa = priority(a), pb = priority(b); if (pa !== pb) return pa - pb; return a.localeCompare(b, 'zh-CN'); });
++    var map = {}, used = {};
++    keys.forEach(function (k) {
++      var src = k.split('|')[0];
++      var pick = '';
++      var known = sourceKnownColor(src);
++      if (known && !used[known]) pick = known;
++      if (!pick) {
++        for (var i = 0; i < PALETTE.length; i++) if (!used[PALETTE[i]]) { pick = PALETTE[i]; break; }
++      }
++      if (!pick) pick = PALETTE[hashKey(k) % PALETTE.length];
++      map[k] = pick; used[pick] = 1;
++    });
++    colorMap = map;
++  }
+   function colorFor(key) {
+     if (!colorMap[key]) {
+-      var known = [
+-        [/SHFE|沪铝期货/i, '#2563eb'],
+-        [/CCMN|长江/i, '#ea580c'],
+-        [/MetalCharts|基准/i, '#7c3aed'],
+-        [/人工/, '#0891b2']
+-      ];
+-      var hit = null;
+-      for (var i = 0; i < known.length; i++) if (known[i][0].test(key)) { hit = known[i][1]; break; }
+-      if (hit) colorMap[key] = hit;
+-      else {
+-        var used = Object.keys(colorMap).map(function (k) { return colorMap[k]; });
+-        var pick = PALETTE.filter(function (c) { return used.indexOf(c) < 0; })[0];
+-        colorMap[key] = pick || PALETTE[hashKey(key) % PALETTE.length];
+-      }
++      var known = sourceKnownColor(String(key).split('|')[0]);
++      colorMap[key] = known || PALETTE[hashKey(key) % PALETTE.length];
+     }
+     return colorMap[key];
+   }
+@@ -61,90 +85,113 @@
+   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+ 
+   /* 构造趋势曲线：
+-     - mode=shfe 沪铝期货；mode=ccmn 长江 A00 铝；mode=compare 铝价综合对比
+-     - 按 来源+品种+类别+市场 独立成线，不同类别绝不合并均价/涨跌幅
+-     - x 轴使用实际数据日期（data_date），缺失日期保留 null，不插值、不填充 */
++     - scope=all 全部来源；scope=spec 指定品种；scope=category 指定类别
++     - 不再按 mode/单一品种提前过滤；来源多选按 source 过滤，默认（null）为全部有效来源
++     - 每条曲线按 来源+品种+类别+市场+单位 独立成组，保留各自口径；同源不同类别也不合并
++     - x 轴使用实际数据日期（data_date || date），缺失日期为 null，不补零、不插值、不复制其他来源 */
+   function buildSeries(records, opts) {
+     opts = opts || {};
+-    var mode = opts.mode || 'custom';
+-    var spec = opts.spec, category = opts.category;
++    var scope = opts.scope || 'all';
++    var scopeValue = opts.scopeValue || '';
+     var selected = Array.isArray(opts.sources) ? opts.sources : null;
+     var range = opts.range || '30';
+     var valid = records.filter(validRec);
+-    var scope;
+-    if (mode === 'compare') {
+-      scope = valid;
+-    } else if (mode === 'shfe') {
+-      scope = valid.filter(function (r) { return r.spec === '沪铝主力' && r.category === '期货'; });
+-    } else if (mode === 'ccmn') {
+-      scope = valid.filter(function (r) { return r.spec === 'A00铝' && r.category === '现货'; });
+-    } else {
+-      scope = valid.filter(function (r) { return r.spec === spec && r.category === category; });
++    buildColorRegistry(valid);
++    var scopeLabel = scope === 'spec' ? ('指定品种：' + (scopeValue || '未选择')) : scope === 'category' ? ('指定类别：' + (scopeValue || '未选择')) : '全部来源';
++    function emptyResult(msg, extra) {
++      return Object.assign({ labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], scope: scope, scopeValue: scopeValue, scopeLabel: scopeLabel, empty: msg, recordCount: 0, pointCount: 0, sourceCount: 0, specCount: 0, categoryCount: 0, sourceNames: [] }, extra || {});
+     }
+-    var emptyMsg = mode === 'compare' ? '暂无有效价格记录，无法进行综合对比' : '当前品种下暂无有效价格记录';
+-    if (!scope.length) return { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], mode: mode, modeLabel: MODE_LABELS[mode] || '', empty: emptyMsg };
++    var scopeRecords = valid.filter(function (r) {
++      if (scope === 'spec') return r.spec === scopeValue;
++      if (scope === 'category') return r.category === scopeValue;
++      return true;
++    });
++    if (!scopeRecords.length) return emptyResult('当前对比范围下暂无有效价格记录');
+     if (Array.isArray(selected)) {
+-      scope = scope.filter(function (r) { return selected.indexOf(sourceKeyOf(r)) >= 0 || selected.indexOf(r.source) >= 0; });
+-      if (!scope.length) return { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], mode: mode, modeLabel: MODE_LABELS[mode] || '', empty: '所选来源下暂无记录，请勾选至少一条曲线' };
++      scopeRecords = scopeRecords.filter(function (r) { return selected.indexOf(sourceKeyOf(r)) >= 0; });
++      if (!scopeRecords.length) return emptyResult('所选来源下暂无记录，请至少勾选一个来源');
+     }
+-    var allDates = scope.map(dateOf).filter(Boolean).sort();
++    var allDates = scopeRecords.map(dateOf).filter(Boolean).sort();
+     var maxDate = allDates[allDates.length - 1];
+     var minDate;
+     if (range === 'all') minDate = allDates[0];
+     else minDate = addDays(maxDate, -(Math.max(1, Number(range)) - 1));
+-    var inWindow = scope.filter(function (r) { var d = dateOf(r); return d >= minDate && d <= maxDate; });
+-    if (!inWindow.length) return { labels: [], datasets: [], minDate: addDays(maxDate, -(Math.max(1, Number(range || 30)) - 1)), maxDate: maxDate, unit: '', units: [], mode: mode, modeLabel: MODE_LABELS[mode] || '', empty: '所选时间范围下暂无记录' };
++    var inWindow = scopeRecords.filter(function (r) { var d = dateOf(r); return d >= minDate && d <= maxDate; });
++    if (!inWindow.length) return emptyResult('所选时间范围下暂无记录', { minDate: addDays(maxDate, -(Math.max(1, Number(range || 30)) - 1)), maxDate: maxDate });
+ 
+     var groups = {};
+     var order = [];
+     inWindow.forEach(function (r) {
+-      var key = [r.source || '未知来源', r.spec || '', r.category || '', r.market || ''].join('|');
++      var key = curveKeyOf(r);
+       if (!groups[key]) {
+-        var label = (r.source || '未知来源') + ' · ' + (r.category || '未分类');
+-        if (r.origin === 'manual' && label.indexOf('人工') < 0) label += '（人工补录）';
++        var source = r.source || '未知来源';
++        var spec = r.spec || '';
++        var category = r.category || '';
++        var market = r.market || '';
++        var baseLabel = source + ' · ' + (spec || '未填品种') + ' · ' + (category || '未分类');
++        if (r.origin === 'manual' && baseLabel.indexOf('人工') < 0) baseLabel += '（人工）';
+         groups[key] = {
+-          key: key, label: label, source: r.source || '未知来源', spec: r.spec || '', category: r.category || '',
+-          market: r.market || '', origin: r.origin || 'auto', byDate: {}, order: order.length
++          key: key, label: baseLabel, baseLabel: baseLabel, source: source, spec: spec, category: category,
++          market: market, unit: r.unit || '', origin: r.origin || 'auto', byDate: {}, order: order.length
+         };
+         order.push(key);
+       }
+       var dx = dateOf(r);
+       var prev = groups[key].byDate[dx];
+-      // 同一来源同一实际日期有重复时，优先保留非人工/抓取时间更新的记录，但不跨日期插值
++      // 同组同实际日期重复时保留更新时间较新的记录；不跨日期补值
+       if (!prev || String(r.fetched_at || r.entered_at || '') >= String(prev.fetched_at || prev.entered_at || '')) groups[key].byDate[dx] = r;
+     });
+     var labels = uniq(inWindow.map(dateOf)).filter(Boolean).sort();
++    // 图例固定显示「来源 · 品种 · 类别」；同名的多条曲线追加市场以区分，市场始终在提示框显示
++    var baseCount = {};
++    order.forEach(function (k) { baseCount[groups[k].baseLabel] = (baseCount[groups[k].baseLabel] || 0) + 1; });
++    order.forEach(function (k) {
++      var g = groups[k];
++      g.label = g.baseLabel + (baseCount[g.baseLabel] > 1 ? (' · ' + (g.market || '未填市场')) : '');
++    });
+     var keys = Object.keys(groups).sort(function (a, b) {
+       var ga = groups[a], gb = groups[b];
+       if (ga.origin !== gb.origin) return ga.origin === 'auto' ? -1 : 1;
+       return ga.order - gb.order;
+     });
+-    var units = uniq(inWindow.map(function (r) { return r.unit || ''; }).filter(Boolean));
++    var units = uniq(inWindow.map(function (r) { r.unit || ''; return r.unit || ''; }).filter(Boolean));
+     var unit = units.length === 1 ? units[0] : (units[0] || '');
++    var mobile = window.innerWidth < 600;
+     var datasets = keys.map(function (key) {
+       var g = groups[key];
+       var meta = {};
+-      var groupUnits = {};
++      var pointCount = 0;
+       var data = labels.map(function (d) {
+         var r = g.byDate[d];
+-        if (r) { meta[d] = r; if (r.unit) groupUnits[r.unit] = 1; return avgOf(r); }
+-        return null; // 缺失日期保持 null，不填充、不插值
++        if (r) { meta[d] = r; pointCount++; return avgOf(r); }
++        return null; // 缺失日期保持 null，不填充、不插值、不复制其他来源
+       });
+-      var dsUnit = Object.keys(groupUnits)[0] || unit || '';
+-      var color = colorFor(g.source + '|' + g.category);
++      var color = colorMap[g.key] || colorFor(g.key);
++      var single = pointCount === 1;
+       return {
+-        key: g.key, label: g.label, source: g.source, spec: g.spec, category: g.category, market: g.market, origin: g.origin,
+-        unit: dsUnit, data: data, _meta: meta,
++        key: g.key, label: g.label, source: g.source, spec: g.spec, category: g.category, market: g.market,
++        origin: g.origin, unit: g.unit || unit || '', data: data, _meta: meta, _pointCount: pointCount,
+         borderColor: color, backgroundColor: color,
+-        borderWidth: 2.2, pointRadius: window.innerWidth < 600 ? 2.2 : 2.8, pointHoverRadius: 5.2,
+-        pointHitRadius: 14, pointBackgroundColor: '#ffffff', pointBorderColor: color, pointBorderWidth: 1.8,
+-        tension: 0.15, spanGaps: false, fill: false
++        borderWidth: 2.2,
++        pointRadius: single ? 5 : (mobile ? 2.4 : 2.8),
++        pointHoverRadius: single ? 7 : 5.2,
++        pointHitRadius: 16,
++        pointBackgroundColor: single ? color : '#ffffff',
++        pointBorderColor: color,
++        pointBorderWidth: single ? 2.2 : 1.8,
++        tension: 0, spanGaps: false, fill: false, showLine: pointCount > 1
+       };
+     });
++    var sourceNames = uniq(inWindow.map(function (r) { return r.source || '未知来源'; }));
++    var specNames = uniq(inWindow.map(function (r) { return r.spec || ''; }).filter(Boolean));
++    var categoryNames = uniq(inWindow.map(function (r) { return r.category || ''; }).filter(Boolean));
++    var pointCount = 0;
++    datasets.forEach(function (ds) { pointCount += ds._pointCount; });
+     return {
+       labels: labels, datasets: datasets, minDate: labels[0], maxDate: labels[labels.length - 1],
+-      unit: unit, units: units, mode: mode, modeLabel: MODE_LABELS[mode] || (spec || ''),
+-      spec: spec || '', category: category || '', empty: ''
++      unit: unit, units: units, scope: scope, scopeValue: scopeValue, scopeLabel: scopeLabel,
++      recordCount: inWindow.length, pointCount: pointCount, sourceCount: sourceNames.length, specCount: specNames.length, categoryCount: categoryNames.length,
++      sourceNames: sourceNames, empty: ''
+     };
+   }
+   function sourceKeyOf(r) { return r.source; }
+@@ -181,15 +228,19 @@
+             label: function (ctx) {
+               var v = ctx.parsed && ctx.parsed.y;
+               var unit = ctx.dataset._unit || '';
++              // 手机端提示框宽度有限，行首只显示来源，品种/类别/市场在 afterLabel 中完整列出，避免长文本被裁切
++              if (window.innerWidth < 600 && ctx.dataset.source) return ctx.dataset.source + '：' + fmt(v) + (unit ? ' ' + unit : '');
+               return ctx.dataset.label + '：' + fmt(v) + (unit ? ' ' + unit : '');
+             },
+             afterLabel: function (ctx) {
+               var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
+               if (!m) return '';
++              var mobile = window.innerWidth < 600;
+               var lines = [];
+-              lines.push('来源：' + (m.source || '—') + ' · 类别：' + (m.category || '—'));
++              if (!mobile) lines.push('来源：' + (m.source || '—'));
++              lines.push('品种：' + (m.spec || '—') + ' · 类别：' + (m.category || '—') + ' · 市场：' + (m.market || '—'));
+               if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
+-              lines.push('数据日期：' + (m.data_date || m.date) + ' · 状态：' + (STATUS_TEXT[m.status] || m.status));
++              lines.push('数据日期：' + (m.data_date || m.date) + ' · 状态：' + (STATUS_TEXT[m.status] || m.status) + (m.unit ? ' · 单位：' + m.unit : ''));
+               if (m.change !== null && m.change !== undefined) lines.push('涨跌：' + fmtSigned(m.change));
+               if (m.contract) lines.push('合约：' + m.contract);
+               if (m.origin === 'manual') lines.push('来源类型：人工补录（非自动抓取）');
+@@ -260,7 +311,10 @@
+       var idx = Math.max(0, Math.min(maxIdx, Math.round(rawIdx)));
+       function activeAt(i) {
+         var a = [];
+-        chart.data.datasets.forEach(function (ds, di) { if (!ds.hidden && ds.data[i] !== null && ds.data[i] !== undefined) a.push({ datasetIndex: di, index: i }); });
++        chart.data.datasets.forEach(function (ds, di) {
++          var meta = chart.getDatasetMeta(di);
++          if (!ds.hidden && !(meta && meta.hidden) && ds.data[i] !== null && ds.data[i] !== undefined) a.push({ datasetIndex: di, index: i });
++        });
+         return a;
+       }
+       var active = activeAt(idx);
+@@ -293,8 +347,8 @@
+     var note = $('trendNote');
+     var sub = $('trendSub');
+     if (sub) {
+-      if (opts.mode === 'compare') sub.textContent = '铝价综合对比 · 各来源按「来源 + 类别」独立成线，不同类别不合并均价与涨跌幅；缺失日期保持空缺，不插值。点击图例或右上来源筛选可隐藏/显示单条曲线。';
+-      else sub.textContent = (built.modeLabel || '价格趋势') + ' · 按来源分线；人工补录作为独立来源参与，不同价格类别不混合，缺失日期不插值。';
++      var selCount = Array.isArray(opts.sources) ? opts.sources.length : built.sourceCount;
++      sub.textContent = '对比范围：' + built.scopeLabel + ' · 已选来源 ' + selCount + ' 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。';
+     }
+     if (!built.datasets.length) {
+       setEmpty(true, built.empty || '暂无数据');
+@@ -322,9 +376,9 @@
+     if (note) {
+       var parts = [
+         '统计区间：' + built.minDate + ' ~ ' + built.maxDate + '（按实际数据日期，' + (opts.range === 'all' ? '全部历史' : '最近 ' + opts.range + ' 天') + '）',
+-        '共 ' + built.datasets.length + ' 条来源曲线',
+-        built.units.length > 1 ? '注意：当前包含不同单位（' + built.units.join(' / ') + '），仅同图展示原始价格，不做换算，请核对口径' : (built.unit ? '单位：' + built.unit : ''),
+-        '缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源与类别；点击图例可单独隐藏曲线'
++        '共 ' + built.datasets.length + ' 条曲线 / ' + built.sourceCount + ' 个来源 / ' + built.specCount + ' 个品种 / ' + built.categoryCount + ' 个类别 / ' + built.recordCount + ' 条有效记录（' + built.pointCount + ' 个数据点，同曲线同日期重复保留最新一条）',
++        built.units.length > 1 ? ('注意：当前包含不同单位（' + built.units.join(' / ') + '），仅同图展示原始价格，不做换算，请核对口径') : (built.unit ? '单位：' + built.unit : ''),
++        '缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线'
+       ];
+       note.textContent = parts.filter(Boolean).join(' · ');
+     }
+@@ -417,10 +471,10 @@
+       if (window.alert) window.alert('当前没有可导出的趋势数据');
+       return false;
+     }
+-    var title = series.mode === 'compare' ? '铝价综合对比（按来源 + 价格类别）' : ('价格趋势 · ' + (series.modeLabel || series.spec || ''));
++    var title = '价格趋势 · ' + (series.scopeLabel || '全部来源') + '（' + (series.datasets ? series.datasets.length : 0) + ' 条曲线）';
+     var unitText = (series.units && series.units.length ? series.units.join(' / ') : (series.unit || '—'));
+-    var subtitle = '统计区间：' + series.minDate + ' ~ ' + series.maxDate + '　·　单位：' + unitText + '　·　按来源+类别分线，不同类别不合并；缺失日期不插值';
+-    var footer = '数据来源：SHFE 沪铝期货（主源）· CCMN 长江现货 A00铝 · MetalCharts 备援 · 人工补录不自动抓取 Mysteel；仅展示真实历史记录';
++    var subtitle = '统计区间：' + series.minDate + ' ~ ' + series.maxDate + '　·　单位：' + unitText + '　·　按来源+品种+类别+市场分线，不同类别不合并；缺失日期不插值';
++    var footer = '数据来源：按实际记录展示（SHFE / CCMN / MetalCharts / 人工补录等）；每条曲线保留来源、品种、类别与市场，仅展示真实历史记录';
+     var out = renderOffscreenTrend(series, 1400, 760, { title: title, subtitle: subtitle, footer: footer });
+     // 白底合成，防止透明背景在部分查看器中变黑
+     var finalCanvas = document.createElement('canvas');
+--- /home/user/Doubao/chats/al-price-tracker_backup_20261231_163608_before_r3/app.js	2026-12-31 15:46:03.956347000 +0800
++++ app.js	2026-12-31 16:38:23.781305000 +0800
+@@ -22,7 +22,7 @@
+     refreshCfg: null,
+     lastRun: null,
+     activeTab: 'dashboard',
+-    trend: { range: '30', mode: 'shfe', sources: [], _srcKey: '' },
++    trend: { range: '30', scope: 'all', scopeValue: '', sources: [], _srcKey: '', _srcList: [] },
+     backfillReport: null,
+     backfill: { state: 'idle', run_id: null, run_url: '', started_at: '', message: '', dry_run: false, report: null, start_date: '', end_date: '', sources: [] },
+     backfillPollTimer: null,
+@@ -461,85 +461,134 @@
+     $('dashMeta').textContent = '自动抓取 ' + state.auto.length + ' 条 + 人工补录 ' + state.manual.length + ' 条；卡片按来源动态展示，无数据显示为“—”。';
+   }
+ 
+-  function modeLabel(mode) {
+-    if (mode === 'shfe') return '沪铝期货';
+-    if (mode === 'ccmn') return '长江 A00 铝';
+-    if (mode === 'compare') return '铝价综合对比';
+-    return '价格趋势';
++  function trendScopeLabel() {
++    var t = state.trend;
++    if (t && t.scope === 'spec') return '指定品种：' + (t.scopeValue || '未选择');
++    if (t && t.scope === 'category') return '指定类别：' + (t.scopeValue || '未选择');
++    return '全部来源';
+   }
+-  function trendSourceList(mode) {
+-    var recs = state.all.filter(function (r) {
++  function trendValidBase() {
++    return state.all.filter(function (r) {
+       if (String(r.status || '').toLowerCase() === 'failed') return false;
+-      if (avgOf(r) === null) return false;
+-      if (mode === 'shfe') return r.spec === '沪铝主力' && r.category === '期货';
+-      if (mode === 'ccmn') return r.spec === 'A00铝' && r.category === '现货';
+-      return true;
++      var a = avgOf(r);
++      return a !== null && a > 0;
+     });
++  }
++  function trendScopeValues(scope) {
++    var field = scope === 'spec' ? 'spec' : scope === 'category' ? 'category' : null;
++    if (!field) return [];
++    return uniq(trendValidBase().map(function (r) { return r[field]; }).filter(Boolean)).sort(function (a, b) { return String(a).localeCompare(String(b), 'zh-CN'); });
++  }
++  function trendScopeRecords(scope, scopeValue) {
++    var recs = trendValidBase();
++    if (scope === 'spec') return recs.filter(function (r) { return r.spec === scopeValue; });
++    if (scope === 'category') return recs.filter(function (r) { return r.category === scopeValue; });
++    return recs;
++  }
++  // 只按“对比范围”过滤，不再按品种/类别把其他来源提前过滤掉；来源多选在图表 datasets 构造时按 source 处理
++  function trendSourceList(scope, scopeValue) {
++    if (scope === undefined) { scope = state.trend.scope; scopeValue = state.trend.scopeValue; }
++    var recs = trendScopeRecords(scope, scopeValue);
+     var by = {};
+     recs.forEach(function (r) {
+-      if (!by[r.source]) by[r.source] = { source: r.source, manual: false, latest: r.date, count: 0, cats: {} };
+-      var b = by[r.source];
++      var src = r.source || '未知来源';
++      if (!by[src]) by[src] = { source: src, manual: false, latest: '', count: 0, cats: {}, specs: {}, markets: {} };
++      var b = by[src];
+       b.count++;
+       if (r.origin === 'manual') b.manual = true;
+       if (r.category) b.cats[r.category] = 1;
+-      var d = String(r.data_date || r.date);
++      if (r.spec) b.specs[r.spec] = 1;
++      if (r.market) b.markets[r.market] = 1;
++      var d = String(r.data_date || r.date || '');
+       if (d > String(b.latest)) b.latest = d;
+     });
+     var arr = Object.keys(by).map(function (k) {
+-      var b = by[k]; b.categories = Object.keys(b.cats); return b;
++      var b = by[k];
++      b.categories = Object.keys(b.cats);
++      b.specsList = Object.keys(b.specs);
++      b.markets = Object.keys(b.markets);
++      return b;
+     });
+     arr.sort(function (a, b) {
+       if (a.manual !== b.manual) return a.manual ? 1 : -1;
+-      return String(b.latest).localeCompare(String(a.latest)) || a.source.localeCompare(b.source);
++      return String(b.latest).localeCompare(String(a.latest)) || a.source.localeCompare(b.source, 'zh-CN');
+     });
+     return arr;
+   }
+   function initTrendControls() {
+-    var validModes = ['shfe', 'ccmn', 'compare'];
+-    if (validModes.indexOf(state.trend.mode) < 0) state.trend.mode = 'shfe';
+-    var sel = $('trendMode');
+-    if (sel) sel.value = state.trend.mode;
+-    var opts = trendSourceList(state.trend.mode);
++    var validScopes = ['all', 'spec', 'category'];
++    if (validScopes.indexOf(state.trend.scope) < 0) state.trend.scope = 'all';
++    var scopeSel = $('trendScope');
++    if (scopeSel) scopeSel.value = state.trend.scope;
++    var valWrap = $('trendScopeValueWrap');
++    var valSel = $('trendScopeValue');
++    if (state.trend.scope === 'all') {
++      state.trend.scopeValue = '';
++      if (valWrap) valWrap.hidden = true;
++      if (valSel) valSel.innerHTML = '';
++    } else {
++      var values = trendScopeValues(state.trend.scope);
++      if (!state.trend.scopeValue || values.indexOf(state.trend.scopeValue) < 0) state.trend.scopeValue = values[0] || '';
++      if (valWrap) valWrap.hidden = false;
++      if (valSel) {
++        valSel.innerHTML = values.length ? values.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('') : '<option value="">暂无可选值</option>';
++        valSel.value = state.trend.scopeValue;
++      }
++    }
++    var opts = trendSourceList(state.trend.scope, state.trend.scopeValue);
+     var validNames = opts.map(function (o) { return o.source; });
+-    if (state.trend._srcKey !== state.trend.mode) {
+-      state.trend._srcKey = state.trend.mode;
++    var scopeKey = state.trend.scope + '|' + (state.trend.scopeValue || '');
++    if (state.trend._srcKey !== scopeKey) {
++      // 首次进入或切换对比范围：默认全选当前范围内所有具有有效价格的来源
++      state.trend._srcKey = scopeKey;
+       state.trend.sources = validNames.slice();
+-    } else if (Array.isArray(state.trend.sources)) {
+-      state.trend.sources = state.trend.sources.filter(function (s) { return validNames.indexOf(s) >= 0; });
+     } else {
+-      state.trend.sources = validNames.slice();
++      var prevAll = Array.isArray(state.trend._srcList) ? state.trend._srcList : [];
++      var wasAll = Array.isArray(state.trend.sources) && state.trend.sources.length === prevAll.length && prevAll.every(function (n) { return state.trend.sources.indexOf(n) >= 0; });
++      if (!Array.isArray(state.trend.sources)) state.trend.sources = validNames.slice();
++      else state.trend.sources = state.trend.sources.filter(function (s) { return validNames.indexOf(s) >= 0; });
++      // 数据刷新后若此前是全选，则自动纳入新增的有效来源；若用户主动清空或部分勾选，则保留用户选择
++      if (wasAll) state.trend.sources = validNames.slice();
+     }
++    state.trend._srcList = validNames.slice();
+     renderSourcePanel(opts);
+   }
+   function renderSourcePanel(opts) {
+-    if (!opts) opts = trendSourceList(state.trend.mode);
++    if (!opts) opts = trendSourceList(state.trend.scope, state.trend.scopeValue);
+     var list = $('sourceMsList');
+     if (!list) return;
+     if (!opts.length) {
+-      list.innerHTML = '<div style="padding:8px 6px;color:#475569;font-size:12.5px">当前模式暂无可用来源</div>';
++      list.innerHTML = '<div style="padding:8px 6px;color:#475569;font-size:12.5px">当前对比范围暂无可用来源</div>';
+     } else {
+       list.innerHTML = opts.map(function (o) {
+         var checked = state.trend.sources.indexOf(o.source) >= 0;
+-        var catText = o.categories && o.categories.length ? ' · ' + o.categories.join('/') : '';
++        var specText = o.specsList && o.specsList.length ? o.specsList.join('/') : '';
++        var catText = o.categories && o.categories.length ? o.categories.join('/') : '';
++        var detail = [specText, catText].filter(Boolean).join(' · ');
+         return '<label><input type="checkbox" value="' + esc(o.source) + '"' + (checked ? ' checked' : '') + '>' +
+-          '<span>' + esc(o.source) + esc(catText) + (o.manual ? '（人工）' : '') + '</span><span class="meta">' + o.count + ' 条</span></label>';
++          '<span>' + esc(o.source) + (detail ? ' · ' + esc(detail) : '') + (o.manual ? '（人工）' : '') + '</span><span class="meta">' + o.count + ' 条</span></label>';
+       }).join('');
+     }
+     var total = opts.length, sel = state.trend.sources.length;
+     var label;
+-    if (!total) label = '曲线：无可选';
+-    else if (sel === total) label = '曲线：全部（' + total + '）';
+-    else if (sel === 1) label = '曲线：' + state.trend.sources[0];
+-    else if (sel === 0) label = '曲线：未选择';
+-    else label = '曲线：已选 ' + sel + ' / ' + total;
++    if (!total) label = '来源：无可选';
++    else if (sel === total) label = '来源：全部（' + total + '）';
++    else if (sel === 0) label = '来源：未选择';
++    else label = '来源：已选 ' + sel + ' / ' + total;
+     var lbl = $('sourceMsLabel'); if (lbl) lbl.textContent = label;
+   }
+   function initTrendEvents() {
+-    var modeSel = $('trendMode');
+-    if (modeSel) modeSel.onchange = function () {
+-      if (this.value === state.trend.mode) return;
+-      state.trend.mode = this.value;
+-      state.trend.sources = [];
++    var scopeSel = $('trendScope');
++    if (scopeSel) scopeSel.onchange = function () {
++      if (this.value === state.trend.scope) return;
++      state.trend.scope = this.value;
++      state.trend.scopeValue = '';
++      initTrendControls();
++      renderDashboard();
++    };
++    var valSel = $('trendScopeValue');
++    if (valSel) valSel.onchange = function () {
++      state.trend.scopeValue = this.value;
+       initTrendControls();
+       renderDashboard();
+     };
+@@ -574,7 +623,7 @@
+         }
+       });
+       $('msAll').onclick = function () {
+-        state.trend.sources = trendSourceList(state.trend.mode).map(function (o) { return o.source; });
++        state.trend.sources = trendSourceList(state.trend.scope, state.trend.scopeValue).map(function (o) { return o.source; });
+         renderSourcePanel(); renderDashboard();
+       };
+       $('msNone').onclick = function () {
+@@ -585,10 +634,11 @@
+   }
+ 
+   function currentTrendSeries() {
+-    var opts = { mode: state.trend.mode, sources: state.trend.sources, range: state.trend.range };
+-    var built = window.AlCharts ? AlCharts.buildSeries(state.all, opts) : { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], mode: state.trend.mode, modeLabel: modeLabel(state.trend.mode), empty: '图表组件未加载' };
+-    built.mode = state.trend.mode;
+-    built.modeLabel = built.modeLabel || modeLabel(state.trend.mode);
++    var opts = { scope: state.trend.scope, scopeValue: state.trend.scopeValue, sources: state.trend.sources, range: state.trend.range };
++    var built = window.AlCharts ? AlCharts.buildSeries(state.all, opts) : { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], scope: state.trend.scope, scopeValue: state.trend.scopeValue, scopeLabel: trendScopeLabel(), sourceCount: 0, specCount: 0, categoryCount: 0, recordCount: 0, empty: '图表组件未加载' };
++    built.scope = state.trend.scope;
++    built.scopeValue = state.trend.scopeValue;
++    built.scopeLabel = built.scopeLabel || trendScopeLabel();
+     built.range = state.trend.range;
+     return built;
+   }
+@@ -653,7 +703,7 @@
+     renderKpis();
+     initTrendControls();
+     var series = currentTrendSeries();
+-    if (window.AlCharts) AlCharts.renderTrend(state.all, { mode: state.trend.mode, sources: state.trend.sources, range: state.trend.range });
++    if (window.AlCharts) AlCharts.renderTrend(state.all, { scope: state.trend.scope, scopeValue: state.trend.scopeValue, sources: state.trend.sources, range: state.trend.range });
+     var recent = tagRecordUids(state.all.slice().sort(recordSortRecent).slice(0, 10));
+     var wrap = $('recentWrap');
+     wrap.innerHTML = renderRecordTable(recent, { recent: true });
+@@ -1448,7 +1498,7 @@
+   function exportTrendPng() {
+     var series = currentTrendSeries();
+     if (!series.datasets.length) { toast('当前趋势图没有可导出的数据'); return; }
+-    if (AlCharts.exportTrendPng(series, '铝价趋势_' + modeLabel(state.trend.mode) + '_' + (series.maxDate || todayStr()) + '.png')) toast('已导出趋势图 PNG（含标题、图例、日期范围与单位）');
++    if (AlCharts.exportTrendPng(series, '铝价趋势_' + trendScopeLabel().replace(/[：:\s\/]+/g, '_') + '_' + (series.maxDate || todayStr()) + '.png')) toast('已导出趋势图 PNG（含标题、图例、日期范围与单位）');
+   }
+   function exportDashboardPng() {
+     var items = latestKpis();
+@@ -1460,7 +1510,7 @@
+       dateStamp: todayStr(),
+       scopeText: '自动记录 ' + state.auto.length + ' 条 · 人工记录 ' + state.manual.length + ' 条，历史永久保留',
+       rangeText: '数据更新：' + (latest ? fmtDateTime(latest) : '—'),
+-      specLabel: modeLabel(state.trend.mode) + (state.trend.mode === 'compare' ? '' : '（按来源分线）'),
++      specLabel: trendScopeLabel() + '（多来源同图）',
+       trendRangeText: series.minDate && series.maxDate ? (series.minDate + ' ~ ' + series.maxDate + ' · 单位：' + ((series.units && series.units.length ? series.units.join(' / ') : series.unit) || '—')) : '暂无数据',
+       trendSeries: series,
+       kpis: items.map(function (k) {
+--- /home/user/Doubao/chats/al-price-tracker_backup_20261231_163608_before_r3/index.html	2026-12-31 16:02:33.410091000 +0800
++++ index.html	2026-12-31 16:43:20.030570000 +0800
+@@ -123,11 +123,15 @@
+   .seg button+button{border-left:1px solid var(--line)}
+   .seg button.active{background:var(--accent);color:#fff}
+   .inline-field{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--muted);min-width:0}
++  .inline-field[hidden]{display:none!important}
++  .inline-field>span{line-height:1.2}
+   .inline-field select{min-height:44px;min-width:130px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);padding:0 28px 0 10px;font-size:13px;color:var(--ink)}
++  .inline-field.time-field .seg{min-height:44px}
++  .inline-field.time-field .seg button{min-height:44px}
+   .ms{position:relative;min-width:0}
+   .ms-btn{min-height:44px;padding:0 12px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);font-size:13px;display:inline-flex;align-items:center;gap:6px;max-width:270px}
+   .ms-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+-  .ms-panel{position:absolute;top:calc(100% + 5px);left:0;width:280px;max-width:calc(100vw - 32px);max-height:310px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 34px rgba(15,25,20,.16);padding:6px;z-index:70}
++  .ms-panel{position:absolute;top:calc(100% + 5px);left:0;width:320px;max-width:calc(100vw - 32px);max-height:310px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 34px rgba(15,25,20,.16);padding:6px;z-index:70}
+   .ms-panel .ms-actions{display:flex;gap:6px;padding:4px 4px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+   .ms-panel .ms-actions button{min-height:36px;flex:1;border:1px solid var(--line);background:var(--surface-2);border-radius:7px;font-size:12px}
+   .ms-panel label{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 6px;border-radius:6px;font-size:13px;cursor:pointer}
+@@ -281,6 +285,9 @@
+     .trend-toolbar{gap:8px}
+     .inline-field{flex:1 1 120px}
+     .inline-field select{width:100%;min-width:0}
++    .inline-field.time-field{flex:1 1 100%}
++    .inline-field.time-field .seg{display:flex;width:100%}
++    .inline-field.time-field .seg button{flex:1;padding:0 4px}
+     .ms{flex:1 1 100%}
+     .ms-btn{width:100%;max-width:none;justify-content:space-between}
+     .ms-panel{left:0;right:auto;width:min(320px,calc(100vw - 48px))}
+@@ -373,24 +380,30 @@
+       <div class="card-head">
+         <div>
+           <h2>价格趋势</h2>
+-          <p class="hint" id="trendSub">沪铝期货 · 按来源分线；人工补录作为独立来源参与，不同价格类别不混合，缺失日期不插值。</p>
++          <p class="hint" id="trendSub">全部来源 · 多来源同图对比；每条曲线保留来源、品种、类别、市场与真实数据日期，不同类别不合并统计，缺失日期不插值。</p>
+         </div>
+         <button class="btn sm" id="btnTrendPng" type="button">导出趋势图 PNG</button>
+       </div>
+       <div class="trend-toolbar">
+-        <div class="seg" id="rangeSeg" role="group" aria-label="时间范围">
+-          <button type="button" data-range="7">7天</button>
+-          <button type="button" data-range="30" class="active">30天</button>
+-          <button type="button" data-range="90">90天</button>
+-          <button type="button" data-range="all">全部</button>
++        <div class="inline-field time-field">
++          <span>时间范围</span>
++          <div class="seg" id="rangeSeg" role="group" aria-label="时间范围">
++            <button type="button" data-range="7">7天</button>
++            <button type="button" data-range="30" class="active">30天</button>
++            <button type="button" data-range="90">90天</button>
++            <button type="button" data-range="all">全部</button>
++          </div>
+         </div>
+-        <label class="inline-field">品种模式
+-          <select id="trendMode" aria-label="趋势图品种模式">
+-            <option value="shfe">沪铝期货</option>
+-            <option value="ccmn">长江 A00 铝</option>
+-            <option value="compare">铝价综合对比</option>
++        <label class="inline-field">对比范围
++          <select id="trendScope" aria-label="趋势图对比范围">
++            <option value="all">全部来源</option>
++            <option value="spec">指定品种</option>
++            <option value="category">指定类别</option>
+           </select>
+         </label>
++        <label class="inline-field" id="trendScopeValueWrap" hidden>品种 / 类别
++          <select id="trendScopeValue" aria-label="指定品种或类别"></select>
++        </label>
+         <div class="ms" id="sourceMs">
+           <button type="button" class="ms-btn" id="sourceMsBtn" aria-expanded="false" aria-haspopup="true">
+             <span id="sourceMsLabel">来源：全部</span>

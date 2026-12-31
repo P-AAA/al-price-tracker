@@ -1,0 +1,679 @@
+{
+  "generated_at": "2026-12-31 (Asia/Shanghai)",
+  "data_source": "data/al_price.json (25 raw records) + data/manual_prices.json ([]); localStorage manual test record only in scene C",
+  "generation_steps": [
+    "1) 过滤有效记录：status != failed 且 avg(price_avg ?? price) > 0；MetalCharts failed（USD/吨，无有效价）被排除。",
+    "2) 读取 state.trend.scope / scopeValue；scope=all 不再按 spec/category 预过滤。",
+    "3) 以全部有效记录生成固定颜色注册表（排序优先级 SHFE→CCMN→MetalCharts→人工），颜色不随筛选变化。",
+    "4) 按 scope 过滤记录（spec 或 category）；若 selected sources 非 null，再按 source 过滤；scope=all 默认 sources 为全部有效来源。",
+    "5) 以 data_date || date 为 x 轴日期，按实际数据取窗口 7/30/90/all（相对所选记录最新日期）。",
+    "6) 每条曲线按 source|spec|category|market|unit 分组；同组同日多条保留 fetched_at/entered_at 较新一条；不同来源同日期各自成点。",
+    "7) 每条曲线在联合日期轴上缺失日期写 null，不补零/不插值/不复制；pointCount==1 时 showLine=false 仅画独立点。",
+    "8) 图例 label=source · spec · category（同名追加 market），tooltip 保留 source/spec/category/market/data_date/unit。"
+  ],
+  "key_results": {
+    "default_30d_real": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：全部（2）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 2 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-02 ~ 2026-12-31（按实际数据日期，最近 30 天） · 共 2 条曲线 / 2 个来源 / 2 个品种 / 2 个类别 / 23 条有效记录（22 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 23,
+        "pointCount": 22,
+        "sourceCount": 2,
+        "specCount": 2,
+        "categoryCount": 2
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 21,
+          "showLine": true
+        },
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 22,
+      "range": [
+        "2026-12-02",
+        "2026-12-31"
+      ]
+    },
+    "all_history_real": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：全部（2）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 2 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-31（按实际数据日期，全部历史） · 共 2 条曲线 / 2 个来源 / 2 个品种 / 2 个类别 / 24 条有效记录（23 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 24,
+        "pointCount": 23,
+        "sourceCount": 2,
+        "specCount": 2,
+        "categoryCount": 2
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        },
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 23,
+      "range": [
+        "2026-12-01",
+        "2026-12-31"
+      ]
+    },
+    "scene_a_shfe_only": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：已选 1 / 2",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": false
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 1 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-30（按实际数据日期，全部历史） · 共 1 条曲线 / 1 个来源 / 1 个品种 / 1 个类别 / 23 条有效记录（22 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 23,
+        "pointCount": 22,
+        "sourceCount": 1,
+        "specCount": 1,
+        "categoryCount": 1
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        }
+      ],
+      "labelCount": 22,
+      "range": [
+        "2026-12-01",
+        "2026-12-30"
+      ]
+    },
+    "scene_c_three_sources_local_test": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：全部（3）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          },
+          {
+            "v": "人工补录测试（非真实行情）",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 3 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-31（按实际数据日期，全部历史） · 共 3 条曲线 / 3 个来源 / 3 个品种 / 3 个类别 / 25 条有效记录（24 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 25,
+        "pointCount": 24,
+        "sourceCount": 3,
+        "specCount": 3,
+        "categoryCount": 3
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        },
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        },
+        {
+          "label": "人工补录测试（非真实行情） · 验收测试品种 · 其他",
+          "source": "人工补录测试（非真实行情）",
+          "spec": "验收测试品种",
+          "category": "其他",
+          "market": "本地测试",
+          "color": "#0891b2",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 23,
+      "range": [
+        "2026-12-01",
+        "2026-12-31"
+      ]
+    },
+    "scene_d_uncheck_ccmn": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：已选 2 / 3",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": false
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          },
+          {
+            "v": "人工补录测试（非真实行情）",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 2 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-31（按实际数据日期，全部历史） · 共 2 条曲线 / 2 个来源 / 2 个品种 / 2 个类别 / 24 条有效记录（23 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 24,
+        "pointCount": 23,
+        "sourceCount": 2,
+        "specCount": 2,
+        "categoryCount": 2
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        },
+        {
+          "label": "人工补录测试（非真实行情） · 验收测试品种 · 其他",
+          "source": "人工补录测试（非真实行情）",
+          "spec": "验收测试品种",
+          "category": "其他",
+          "market": "本地测试",
+          "color": "#0891b2",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 23,
+      "range": [
+        "2026-12-01",
+        "2026-12-31"
+      ]
+    },
+    "scope_spec": {
+      "meta": {
+        "scope": "spec",
+        "scopeValue": "沪铝主力",
+        "scopeValueWrapHidden": false,
+        "scopeValueOptions": [
+          "沪铝主力",
+          "验收测试品种",
+          "A00铝"
+        ],
+        "sourceLabel": "来源：全部（1）",
+        "checkboxes": [
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：指定品种：沪铝主力 · 已选来源 1 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-30（按实际数据日期，全部历史） · 共 1 条曲线 / 1 个来源 / 1 个品种 / 1 个类别 / 23 条有效记录（22 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "spec",
+        "scopeValue": "沪铝主力",
+        "scopeLabel": "指定品种：沪铝主力",
+        "recordCount": 23,
+        "pointCount": 22,
+        "sourceCount": 1,
+        "specCount": 1,
+        "categoryCount": 1
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        }
+      ],
+      "labelCount": 22,
+      "range": [
+        "2026-12-01",
+        "2026-12-30"
+      ]
+    },
+    "scope_category_spot": {
+      "meta": {
+        "scope": "category",
+        "scopeValue": "现货",
+        "scopeValueWrapHidden": false,
+        "scopeValueOptions": [
+          "期货",
+          "其他",
+          "现货"
+        ],
+        "sourceLabel": "来源：全部（1）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：指定类别：现货 · 已选来源 1 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-31 ~ 2026-12-31（按实际数据日期，全部历史） · 共 1 条曲线 / 1 个来源 / 1 个品种 / 1 个类别 / 1 条有效记录（1 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 33.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "category",
+        "scopeValue": "现货",
+        "scopeLabel": "指定类别：现货",
+        "recordCount": 1,
+        "pointCount": 1,
+        "sourceCount": 1,
+        "specCount": 1,
+        "categoryCount": 1
+      },
+      "datasets": [
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 1,
+      "range": [
+        "2026-12-31",
+        "2026-12-31"
+      ]
+    },
+    "mobile_default_3sources": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：全部（3）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          },
+          {
+            "v": "人工补录测试（非真实行情）",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 3 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-02 ~ 2026-12-31（按实际数据日期，最近 30 天） · 共 3 条曲线 / 3 个来源 / 3 个品种 / 3 个类别 / 24 条有效记录（23 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 68.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 24,
+        "pointCount": 23,
+        "sourceCount": 3,
+        "specCount": 3,
+        "categoryCount": 3
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 21,
+          "showLine": true
+        },
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        },
+        {
+          "label": "人工补录测试（非真实行情） · 验收测试品种 · 其他",
+          "source": "人工补录测试（非真实行情）",
+          "spec": "验收测试品种",
+          "category": "其他",
+          "market": "本地测试",
+          "color": "#0891b2",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 22,
+      "range": [
+        "2026-12-02",
+        "2026-12-31"
+      ]
+    },
+    "mobile_uncheck_shfe": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：已选 2 / 3",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": false
+          },
+          {
+            "v": "人工补录测试（非真实行情）",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 2 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-31 ~ 2026-12-31（按实际数据日期，最近 30 天） · 共 2 条曲线 / 2 个来源 / 2 个品种 / 2 个类别 / 2 条有效记录（2 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 49,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 2,
+        "pointCount": 2,
+        "sourceCount": 2,
+        "specCount": 2,
+        "categoryCount": 2
+      },
+      "datasets": [
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        },
+        {
+          "label": "人工补录测试（非真实行情） · 验收测试品种 · 其他",
+          "source": "人工补录测试（非真实行情）",
+          "spec": "验收测试品种",
+          "category": "其他",
+          "market": "本地测试",
+          "color": "#0891b2",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 1,
+      "range": [
+        "2026-12-31",
+        "2026-12-31"
+      ]
+    },
+    "mobile_all_restored": {
+      "meta": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeValueWrapHidden": true,
+        "scopeValueOptions": [],
+        "sourceLabel": "来源：全部（3）",
+        "checkboxes": [
+          {
+            "v": "CCMN 长江现货 A00铝",
+            "c": true
+          },
+          {
+            "v": "SHFE 沪铝期货",
+            "c": true
+          },
+          {
+            "v": "人工补录测试（非真实行情）",
+            "c": true
+          }
+        ],
+        "sub": "对比范围：全部来源 · 已选来源 3 个 · 每条曲线保留来源、品种、类别、市场与真实数据日期；不同类别不合并统计，缺失日期不插值，单点来源显示独立数据点。",
+        "note": "统计区间：2026-12-01 ~ 2026-12-31（按实际数据日期，全部历史） · 共 3 条曲线 / 3 个来源 / 3 个品种 / 3 个类别 / 25 条有效记录（24 个数据点，同曲线同日期重复保留最新一条） · 单位：元/吨 · 缺失日期不填充、不插值；悬停/触摸查看日期、价格、来源、品种与类别；点击图例可单独隐藏曲线",
+        "legendHeight": 68.5,
+        "overflowX": false
+      },
+      "series": {
+        "scope": "all",
+        "scopeValue": "",
+        "scopeLabel": "全部来源",
+        "recordCount": 25,
+        "pointCount": 24,
+        "sourceCount": 3,
+        "specCount": 3,
+        "categoryCount": 3
+      },
+      "datasets": [
+        {
+          "label": "SHFE 沪铝期货 · 沪铝主力 · 期货",
+          "source": "SHFE 沪铝期货",
+          "spec": "沪铝主力",
+          "category": "期货",
+          "market": "上海期货交易所",
+          "color": "#2563eb",
+          "points": 22,
+          "showLine": true
+        },
+        {
+          "label": "CCMN 长江现货 A00铝 · A00铝 · 现货",
+          "source": "CCMN 长江现货 A00铝",
+          "spec": "A00铝",
+          "category": "现货",
+          "market": "长江",
+          "color": "#ea580c",
+          "points": 1,
+          "showLine": false
+        },
+        {
+          "label": "人工补录测试（非真实行情） · 验收测试品种 · 其他",
+          "source": "人工补录测试（非真实行情）",
+          "spec": "验收测试品种",
+          "category": "其他",
+          "market": "本地测试",
+          "color": "#0891b2",
+          "points": 1,
+          "showLine": false
+        }
+      ],
+      "labelCount": 23,
+      "range": [
+        "2026-12-01",
+        "2026-12-31"
+      ]
+    }
+  },
+  "evidence": {
+    "legend_click": {
+      "hidden": [
+        false,
+        true
+      ],
+      "labels": 23
+    },
+    "legend_restore": [
+      false,
+      false
+    ],
+    "hover_ccmn": [
+      {
+        "di": 1,
+        "idx": 21
+      }
+    ],
+    "scene_c_last_date_tooltip": [
+      {
+        "di": 1,
+        "idx": 22
+      },
+      {
+        "di": 2,
+        "idx": 22
+      }
+    ],
+    "mobile_touch_last_date": [
+      {
+        "di": 1,
+        "idx": 22
+      },
+      {
+        "di": 2,
+        "idx": 22
+      }
+    ]
+  },
+  "errors": {
+    "desktop": [],
+    "mobile": []
+  }
+}
