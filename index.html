@@ -1,212 +1,280 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>铝价记录 · 沪铝期货每日行情</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>铝价多来源数据看板 · 期货 / 现货 / 人工录入</title>
 <style>
-  :root {
-    --bg: #f5f7fa;
-    --card: #ffffff;
-    --text: #1f2937;
-    --muted: #6b7280;
-    --line: #e5e7eb;
-    --accent: #2563eb;
-    --accent-soft: #eff6ff;
-    --ok: #15803d;
-    --ok-bg: #dcfce7;
-    --suspect: #b45309;
-    --suspect-bg: #fef3c7;
-    --stale: #c2410c;
-    --stale-bg: #ffedd5;
-    --fail: #b91c1c;
-    --fail-bg: #fee2e2;
+  :root{
+    --bg:#f4f6f9; --card:#ffffff; --line:#e3e8ef; --text:#1f2937; --muted:#6b7280;
+    --primary:#1f5fbf; --primary-soft:#e8f0fc;
+    --ok:#2e7d32; --ok-bg:#e7f5e9;
+    --suspect:#b45309; --suspect-bg:#fdf1dc;
+    --stale:#475569; --stale-bg:#e9edf2;
+    --failed:#b91c1c; --failed-bg:#fde8e8;
+    --radius:10px; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    line-height: 1.55;
-    font-size: 15px;
-  }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 16px 56px; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 18px; }
-  header h1 { font-size: 22px; margin: 0; font-weight: 700; }
-  header .sub { color: var(--muted); font-size: 13px; }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 20px;
-    margin-bottom: 16px;
-  }
-  .card h2 { font-size: 16px; margin: 0 0 14px; font-weight: 600; }
-  .hero { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: center; }
-  @media (max-width: 720px) { .hero { grid-template-columns: 1fr; } }
-  .hero .label { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
-  .hero .price { font-size: 40px; font-weight: 700; letter-spacing: -0.5px; line-height: 1.1; }
-  .hero .price .unit { font-size: 15px; font-weight: 400; color: var(--muted); margin-left: 6px; }
-  .hero .meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; font-size: 13px; }
-  .meta .k { color: var(--muted); display: block; }
-  .meta .v { font-weight: 500; word-break: break-all; }
-  .meta a { color: var(--accent); text-decoration: none; }
-  .meta a:hover { text-decoration: underline; }
-  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .badge.ok { color: var(--ok); background: var(--ok-bg); }
-  .badge.suspect { color: var(--suspect); background: var(--suspect-bg); }
-  .badge.stale { color: var(--stale); background: var(--stale-bg); }
-  .badge.failed { color: var(--fail); background: var(--fail-bg); }
-  .note { margin-top: 14px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; }
-  .source-bar { margin-top: 14px; padding: 10px 12px; background: var(--accent-soft); border: 1px solid #dbeafe; border-radius: 8px; font-size: 13px; color: #1e3a8a; }
-  .chart-box { position: relative; height: 320px; }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  th { color: var(--muted); font-weight: 500; font-size: 12.5px; background: #fafbfc; }
-  td.num { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .up { color: #b91c1c; }
-  .down { color: #15803d; }
-  .flat { color: var(--muted); }
-  .small { font-size: 12px; color: var(--muted); font-weight: 400; }
-  .empty { color: var(--muted); font-size: 13px; padding: 14px 0; }
-  .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-  @media (max-width: 820px) { .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 520px) { .form-grid { grid-template-columns: 1fr; } }
-  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  input, select, textarea {
-    font: inherit; color: var(--text); padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; width: 100%;
-  }
-  textarea { resize: vertical; min-height: 38px; }
-  .form-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
-  button {
-    font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 9px 16px; border: 1px solid transparent;
-  }
-  button.primary { background: var(--accent); color: #fff; }
-  button.primary:hover { background: #1d4ed8; }
-  button.ghost { background: #fff; color: var(--text); border-color: #d1d5db; }
-  button.ghost:hover { background: #f3f4f6; }
-  button.link-btn { background: none; border: none; color: var(--fail); padding: 2px 6px; font-weight: 500; font-size: 12.5px; }
-  .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
-  .warn-box { font-size: 12.5px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 99; }
-  .toast.show { opacity: 1; }
-  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
-  .type-tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: #f3f4f6; color: #374151; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.55}
+  .wrap{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;margin-bottom:14px}
+  header.top h1{font-size:22px;margin:0;font-weight:600}
+  header.top .sub{color:var(--muted);font-size:12.5px}
+  .banner{background:var(--primary-soft);border:1px solid #cdddf6;border-radius:var(--radius);padding:10px 14px;font-size:12.8px;color:#243b63;margin-bottom:16px}
+  .banner b{color:#17325e}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px 16px;margin-bottom:16px}
+  .card h2{font-size:15px;margin:0 0 10px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .card h2 .hint{font-weight:400;font-size:12px;color:var(--muted)}
+  .card-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+  .card-head h2{margin:0}
+  .kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}
+  @media(max-width:1000px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:620px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:12px 14px;min-height:84px}
+  .kpi .label{font-size:12px;color:var(--muted);margin-bottom:4px}
+  .kpi .value{font-size:21px;font-weight:650;letter-spacing:.2px;word-break:break-word}
+  .kpi .value.small{font-size:15px;font-weight:600}
+  .kpi .foot{font-size:11.5px;color:var(--muted);margin-top:3px}
+  .up{color:var(--failed)} .down{color:var(--ok)} .flat{color:var(--muted)}
+  .badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.7}
+  .badge.ok{color:var(--ok);background:var(--ok-bg)}
+  .badge.suspect{color:var(--suspect);background:var(--suspect-bg)}
+  .badge.stale{color:var(--stale);background:var(--stale-bg)}
+  .badge.failed{color:var(--failed);background:var(--failed-bg)}
+  .badge.manual{color:#5b3ea6;background:#efeafb}
+  .filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;align-items:start}
+  @media(max-width:1000px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:620px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  .field select,.field input[type=text],.field input[type=date],.field input[type=number],.field input[type=time]{width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;font-size:13px;color:var(--text);outline:none}
+  .field select:focus,.field input:focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(31,95,191,.12)}
+  .checks{max-height:110px;overflow:auto;border:1px solid #cbd5e1;border-radius:7px;padding:5px 7px;background:#fff}
+  .checks label{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--text);margin:1px 0;cursor:pointer}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 11px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:var(--text);font-size:12.5px;cursor:pointer;transition:.12s}
+  .btn:hover{border-color:#94a3b8;background:#f8fafc}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.primary:hover{background:#194f9f}
+  .btn.sm{padding:3px 9px;font-size:12px}
+  .btn.link{border:none;background:transparent;color:var(--primary);padding:2px 4px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .seg{display:inline-flex;border:1px solid #cbd5e1;border-radius:7px;overflow:hidden;background:#fff}
+  .seg button{border:none;background:transparent;padding:4px 11px;font-size:12px;cursor:pointer;color:var(--muted)}
+  .seg button.active{background:var(--primary);color:#fff;font-weight:600}
+  .charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.charts{grid-template-columns:1fr}}
+  .chart-box{position:relative;height:280px}
+  .chart-box.tall{height:320px}
+  .chart-empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:13px;background:rgba(255,255,255,.7);text-align:center;padding:12px}
+  .chart-empty.show{display:flex}
+  .note{font-size:12px;color:var(--muted);margin:6px 0 0}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+  table{border-collapse:collapse;width:100%;min-width:1000px;font-size:12.8px}
+  #historyTable{min-width:1320px}
+  #manualTable{min-width:1180px}
+  th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{background:#f8fafc;font-weight:600;color:#334155;position:sticky;top:0}
+  tbody tr:hover{background:#f9fbff}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  td.wrap{white-space:normal;min-width:200px;max-width:320px;color:var(--muted);font-size:12px}
+  a.src{color:var(--primary);text-decoration:none}
+  a.src:hover{text-decoration:underline}
+  .manual-form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:12px}
+  @media(max-width:1000px){.manual-form{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:620px){.manual-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .manual-form .span2{grid-column:span 2}
+  .manual-form .span3{grid-column:span 3}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#1f2937;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:50;max-width:90vw}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  footer{color:var(--muted);font-size:12px;margin-top:22px;line-height:1.8}
+  footer code{background:#eef2f7;border-radius:4px;padding:1px 5px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <h1>铝价记录</h1>
-    <div class="sub">沪铝期货每日自动记录 · GitHub Pages 静态展示 · 不接任何推送通知</div>
+  <header class="top">
+    <div>
+      <h1>铝价多来源数据看板</h1>
+      <div class="sub">SHFE 沪铝期货 · CCMN 长江现货 A00铝 · MetalCharts 备援 · 人工录入（Mysteel / 云金属等）</div>
+    </div>
+    <div class="sub" id="pageUpdated">数据加载中…</div>
   </header>
 
-  <!-- 顶部：最新铝价 -->
-  <section class="card" id="hero-card">
-    <div class="hero">
-      <div>
-        <div class="label" id="price-label">沪铝期货价（SHFE 主力合约结算价）</div>
-        <div class="price"><span id="latest-price">—</span><span class="unit" id="latest-unit">元/吨</span></div>
-        <div style="margin-top:8px" id="latest-badge"><span class="badge failed">加载中</span></div>
-      </div>
-      <div class="meta">
-        <div><span class="k">数据日期（实际交易日）</span><span class="v" id="data-date">—</span></div>
-        <div><span class="k">记录日期</span><span class="v" id="record-date">—</span></div>
-        <div><span class="k">合约代码</span><span class="v" id="contract">—</span></div>
-        <div><span class="k">数据来源</span><span class="v" id="source">—</span></div>
-        <div><span class="k">抓取时间</span><span class="v" id="fetched-at">—</span></div>
-        <div><span class="k">接口地址</span><span class="v" id="source-url">—</span></div>
+  <div class="banner">
+    <b>口径说明：</b>自动抓取的是<b>公开期货 / 现货基准价</b>——主源为 <b>SHFE 沪铝期货</b>（主力合约结算价/收盘价，类别“期货”）、<b>CCMN 长江现货 A00铝</b>（类别“现货”，市场“长江”）、备援为 <b>MetalCharts</b>（symbol=ALI，类别“基准价”）。
+    <b>不是 Mysteel 衢州元立钢厂采购价</b>；人工录入区用于 Mysteel 衢州元立插边板、废铝回收价、云金属/小程序展示价等，<b>不自动抓取 Mysteel 或小程序</b>，数据准确性由人工负责。不同类别（期货/现货/基准价/废铝/钢厂采购价）不混为一谈。
+  </div>
+
+  <div class="kpis" id="kpiGrid"></div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>筛选 <span class="hint">筛选变化时，下方表格与所有图表同步更新</span></h2>
+      <div class="toolbar" style="margin-top:0">
+        <button class="btn sm" id="btnReset">重置筛选</button>
+        <button class="btn sm primary" id="btnExportCsv">导出当前筛选 CSV</button>
+        <button class="btn sm primary" id="btnExportXlsx">导出当前筛选 Excel</button>
+        <button class="btn sm" id="btnExportAllCsv">导出全量历史 CSV</button>
+        <button class="btn sm" id="btnExportAllXlsx">导出全量历史 Excel</button>
       </div>
     </div>
-    <div class="note" id="latest-note" style="display:none"></div>
-    <div class="source-bar">
-      数据来源说明：<strong>主源为 SHFE 沪铝期货</strong>（上海期货交易所官方日行情，取持仓量最大的主力合约结算价，无结算价时取收盘价）；
-      <strong>备援为 MetalCharts</strong>（免费 API，symbol=ALI，仅在配置了 API Key 且主源失败时启用）；
-      <strong>手工录入不自动抓取 Mysteel</strong>，仅记录人工看到的价格。本页展示的是沪铝期货/金属基准价，<strong>不是 Mysteel 衢州元立钢厂采购价</strong>。
+    <div class="filters">
+      <div class="field"><label for="fSpec">品种（spec）</label><select id="fSpec"></select></div>
+      <div class="field"><label for="fCategory">类别（category）</label><select id="fCategory"></select></div>
+      <div class="field"><label for="fStart">起始日期（记录日期）</label><input type="date" id="fStart"></div>
+      <div class="field"><label for="fEnd">结束日期（记录日期）</label><input type="date" id="fEnd"></div>
+      <div class="field"><label>市场（可多选）</label><div class="checks" id="fMarket"></div></div>
+      <div class="field"><label>来源（可多选）</label><div class="checks" id="fSource"></div></div>
     </div>
-  </section>
+  </div>
 
-  <!-- 中部：30 天折线图 -->
-  <section class="card">
-    <h2>最近 30 天价格走势 <span class="small" id="chart-range"></span></h2>
-    <div class="chart-box"><canvas id="price-chart"></canvas></div>
-    <div class="hint" id="chart-hint">单位：元/吨（沪铝期货主力合约结算价）。悬停可查看数据日期、合约与来源。</div>
-  </section>
+  <div class="charts">
+    <div class="card">
+      <div class="card-head">
+        <h2>价格趋势 <span class="hint">按 类别·品种·市场·来源 分线，不合并不同口径</span></h2>
+        <div style="display:flex;gap:6px;align-items:center">
+          <div class="seg" id="trendRange">
+            <button data-days="7">7 天</button><button data-days="30" class="active">30 天</button><button data-days="90">90 天</button>
+          </div>
+          <button class="btn sm" data-png="chartTrend" data-name="价格趋势">导出 PNG</button>
+        </div>
+      </div>
+      <div class="chart-box tall"><canvas id="chartTrend"></canvas><div class="chart-empty" id="chartTrendEmpty">暂无数据</div></div>
+      <p class="note" id="trendNote"></p>
+    </div>
 
-  <!-- 历史记录 -->
-  <section class="card">
-    <h2>历史记录 <span class="small" id="history-count"></span></h2>
+    <div class="card">
+      <div class="card-head">
+        <h2>多来源 / 多市场对比 <span class="hint">仅同一 spec + 同一 category 内对比</span></h2>
+        <button class="btn sm" data-png="chartCompare" data-name="多来源对比">导出 PNG</button>
+      </div>
+      <div class="chart-box tall"><canvas id="chartCompare"></canvas><div class="chart-empty" id="chartCompareEmpty">暂无数据</div></div>
+      <p class="note" id="compareNote"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>基差 / 价差 <span class="hint">长江 A00铝现货均价 − SHFE 沪铝主力结算价</span></h2>
+        <button class="btn sm" data-png="chartBasis" data-name="基差价差">导出 PNG</button>
+      </div>
+      <div class="chart-box"><canvas id="chartBasis"></canvas><div class="chart-empty" id="chartBasisEmpty">暂无基差数据（需同时存在现货与期货记录）</div></div>
+      <p class="note" id="basisNote"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>来源对比柱状图 <span class="hint">同一日期各市场/来源的价格</span></h2>
+        <button class="btn sm" data-png="chartBar" data-name="来源对比">导出 PNG</button>
+      </div>
+      <div class="chart-box"><canvas id="chartBar"></canvas><div class="chart-empty" id="chartBarEmpty">暂无数据</div></div>
+      <p class="note" id="barNote"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>状态分布 <span class="hint">ok / suspect / stale / failed 记录数</span></h2>
+        <button class="btn sm" data-png="chartStatus" data-name="状态分布">导出 PNG</button>
+      </div>
+      <div class="chart-box"><canvas id="chartStatus"></canvas><div class="chart-empty" id="chartStatusEmpty">暂无数据</div></div>
+      <p class="note" id="statusNote"></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>历史记录 <span class="hint" id="historyCount"></span></h2>
+    </div>
     <div class="table-wrap">
-      <table>
+      <table id="historyTable">
         <thead>
-          <tr><th>日期</th><th>价格</th><th>来源</th><th>合约</th><th>状态</th><th>涨跌</th><th>备注</th></tr>
+          <tr>
+            <th>日期</th><th>时间</th><th>数据日期</th><th>品种</th><th>类别</th><th>市场</th><th>来源</th>
+            <th class="num">最低</th><th class="num">最高</th><th class="num">均价/价格</th><th class="num">涨跌</th>
+            <th>合约</th><th>状态</th><th>来源链接</th><th>备注</th>
+          </tr>
         </thead>
-        <tbody id="history-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+        <tbody></tbody>
       </table>
     </div>
-  </section>
+    <p class="note">价格字段统一以“均价/价格”为主对比值（区间价用 price_low / price_high 并计算 price_avg；单一价用 price / price_avg）。每条记录均可通过“来源链接”和 source_url 追溯。</p>
+  </div>
 
-  <!-- 手工录入 -->
-  <section class="card">
-    <h2>手工录入 · Mysteel 衢州元立插边板 / 废铝回收价</h2>
-    <div class="warn-box">
-      此区域与上方“沪铝期货价”是两个独立数据表，<strong>不会混在一起</strong>。系统<strong>不会自动抓取 Mysteel</strong>，所有数据由你对照 Mysteel 手工填写。
+  <div class="card" id="manualSection">
+    <div class="card-head">
+      <h2>手工录入 <span class="badge manual">人工录入，非自动抓取</span></h2>
+      <div class="toolbar" style="margin-top:0">
+        <button class="btn sm" id="btnManualJson">下载 manual_prices.json</button>
+        <button class="btn sm primary" id="btnManualCsv">导出手工录入 CSV</button>
+      </div>
     </div>
-    <form id="manual-form" autocomplete="off">
-      <div class="form-grid">
-        <label class="field">日期
-          <input type="date" id="m-date" required />
-        </label>
-        <label class="field">类别
-          <select id="m-category">
-            <option value="衢州元立插边板">衢州元立插边板</option>
-            <option value="废铝回收价">废铝回收价</option>
-            <option value="其他人工价格">其他人工价格</option>
-          </select>
-        </label>
-        <label class="field">品名 / 规格（选填）
-          <input type="text" id="m-item" placeholder="如：衢州元立插边板、易拉罐废铝" />
-        </label>
-        <label class="field">价格（元）
-          <input type="number" id="m-price" step="0.01" min="0" placeholder="如 17200" required />
-        </label>
-        <label class="field">单位
-          <select id="m-unit">
-            <option value="元/吨">元/吨</option>
-            <option value="元/公斤">元/公斤</option>
-            <option value="元/斤">元/斤</option>
-          </select>
-        </label>
-        <label class="field" style="grid-column: span 2">备注（选填）
-          <input type="text" id="m-note" placeholder="如：到厂价 / 不含税 / 某地区" />
-        </label>
+    <p class="note" style="margin-bottom:10px">
+      用于记录 Mysteel 衢州元立插边板（钢厂采购价）、废铝回收价、云金属/小程序展示价等人工看到的价格。
+      <b>本系统不自动抓取 Mysteel 或任何小程序</b>，数据准确性由人工负责。
+      录入数据先保存在本浏览器的 localStorage；清缓存或换设备可能丢失，长期保存请点击“下载 manual_prices.json”，把文件内容提交/合并到仓库的 <code>data/manual_prices.json</code>（或手动触发 GitHub Actions 提交）。
+    </p>
+    <div class="manual-form">
+      <div class="field"><label for="mDate">日期 *</label><input type="date" id="mDate"></div>
+      <div class="field span2"><label for="mPreset">类型预设</label><select id="mPreset"></select></div>
+      <div class="field"><label for="mSpec">品名 / 规格</label><input type="text" id="mSpec" placeholder="如 插边板 / 废铝 / A00铝"></div>
+      <div class="field"><label for="mCategory">类别 *</label>
+        <select id="mCategory">
+          <option value="钢厂采购价">钢厂采购价</option>
+          <option value="废铝">废铝</option>
+          <option value="现货">现货</option>
+          <option value="基准价">基准价</option>
+          <option value="期货">期货</option>
+          <option value="其他">其他</option>
+        </select>
       </div>
-      <div class="form-actions">
-        <button type="submit" class="primary">保存到本机并加入列表</button>
-        <button type="button" class="ghost" id="export-manual">导出 manual_prices.json</button>
-        <span class="hint" style="margin:0">录入即保存在本浏览器；导出后替换仓库 data/manual_prices.json 并提交，所有访客可见。</span>
-      </div>
-    </form>
+      <div class="field"><label for="mMarket">市场 / 地区</label><input type="text" id="mMarket" placeholder="如 衢州元立 / 长江"></div>
+      <div class="field span2"><label for="mSource">来源标签 *</label><input type="text" id="mSource" placeholder="如 Mysteel 人工 / 云金属（人工抄录）"></div>
+      <div class="field"><label for="mLow">最低价</label><input type="number" step="0.01" id="mLow" placeholder="选填"></div>
+      <div class="field"><label for="mHigh">最高价</label><input type="number" step="0.01" id="mHigh" placeholder="选填"></div>
+      <div class="field"><label for="mAvg">均价 / 单一价 *</label><input type="number" step="0.01" id="mAvg" placeholder="区间价可留空自动取中值"></div>
+      <div class="field"><label for="mChange">涨跌</label><input type="number" step="0.01" id="mChange" placeholder="选填"></div>
+      <div class="field"><label for="mUnit">单位</label><input type="text" id="mUnit" value="元/吨"></div>
+      <div class="field"><label for="mTime">时间（选填）</label><input type="time" id="mTime"></div>
+      <div class="field span3"><label for="mUrl">来源链接（选填）</label><input type="text" id="mUrl" placeholder="如 https://www.mysteel.com/ 或截图说明"></div>
+      <div class="field span3"><label for="mNote">备注（选填）</label><input type="text" id="mNote" placeholder="如 钢厂采购价含税到场价 / 云金属 10:19 展示价"></div>
+    </div>
+    <div class="toolbar" style="margin-top:0;margin-bottom:14px">
+      <button class="btn primary" id="btnManualSave">保存到本浏览器（localStorage）</button>
+      <button class="btn" id="btnManualReset">清空表单</button>
+    </div>
 
-    <div class="table-wrap" style="margin-top:16px">
-      <table>
+    <div class="card-head">
+      <h2>手工录入趋势 <span class="hint">人工录入，非自动抓取</span></h2>
+      <button class="btn sm" data-png="chartManual" data-name="手工录入">导出 PNG</button>
+    </div>
+    <div class="chart-box" style="margin-bottom:18px"><canvas id="chartManual"></canvas><div class="chart-empty" id="chartManualEmpty">暂无手工录入记录</div></div>
+
+    <div class="card-head">
+      <h2>手工录入记录 <span class="hint" id="manualCount"></span></h2>
+    </div>
+    <div class="table-wrap">
+      <table id="manualTable">
         <thead>
-          <tr><th>日期</th><th>类别</th><th>品名 / 规格</th><th>价格</th><th>单位</th><th>备注</th><th>录入时间</th><th>操作</th></tr>
+          <tr>
+            <th>日期</th><th>时间</th><th>类别</th><th>品名/规格</th><th>市场/地区</th><th>来源</th>
+            <th class="num">最低</th><th class="num">最高</th><th class="num">均价</th><th class="num">涨跌</th>
+            <th>单位</th><th>来源链接</th><th>备注</th><th>操作</th>
+          </tr>
         </thead>
-        <tbody id="manual-body"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+        <tbody></tbody>
       </table>
     </div>
-    <div class="hint">
-      手工录入数据保存在浏览器本地（localStorage）并合并仓库里的 <code>data/manual_prices.json</code> 展示。GitHub Pages 是纯静态托管，网页本身不能直接改写仓库文件，所以需要点“导出 manual_prices.json”，再到 GitHub 仓库替换该文件并提交。
-    </div>
-  </section>
+  </div>
 
-  <footer>数据仅供参考，不构成投资或采购建议 · 主源 SHFE · 备援 MetalCharts · 手工录入不自动抓取 Mysteel</footer>
+  <footer>
+    <div><b>数据来源：</b>主源 SHFE 沪铝期货（上海期货交易所官方日行情 <code>kxYYYYMMDD.dat</code>，主力合约结算价/收盘价）；CCMN 长江现货 A00铝（长江铝业网公开页面，区间价 + 均价 + 涨跌）；备援 MetalCharts 免费 API（symbol=ALI，需 GitHub Secrets 配置 key）；人工录入（Mysteel 衢州元立插边板、废铝回收价、云金属/小程序展示价等，不自动抓取）。</div>
+    <div>数据文件：<code>data/al_price.json</code>（自动抓取，永久保留历史）、<code>data/manual_prices.json</code>（人工录入）、<code>config/sources.json</code>（来源配置）。详细接口、字段与部署说明见仓库 <code>README.md</code>。</div>
+  </footer>
 </div>
 <div class="toast" id="toast"></div>
-<script src="./app.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="charts.js"></script>
+<script src="export.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
