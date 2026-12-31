@@ -1,0 +1,17 @@
+name: trigger-fetch-now
+on:
+  push:
+    paths:
+      - '.github/workflows/trigger-fetch-now.yml'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch Fetch Aluminum Prices workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST repos/P-AAA/al-price-tracker/actions/workflows/fetch-price.yml/dispatches -f ref=main -f 'inputs[trigger]=ui'
