@@ -1,0 +1,55 @@
+name: Apply Static Assets
+
+on:
+  push:
+    paths:
+      - ".deploy/trigger"
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download synced files
+        run: |
+          set -e
+          mkdir -p docs/screenshots
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/VUwRKNpnOy" -o index.html
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/p1a7DhUMbq" -o app.js
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/rkUFc4qlW1" -o README.md
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/4PSauepVRI" -o server/README.md
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/VhYPfyyVTq" -o "docs/修改清单.md"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/jbmGT3Kcbe" -o "docs/测试报告.md"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/TExAnjxFZs" -o "docs/数据完整性核对.md"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/VXNvLPRm4U" -o "docs/screenshots/desktop_dashboard.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/Vnmk2LV0gU" -o "docs/screenshots/desktop_manual.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/xpxFtrNSSC" -o "docs/screenshots/desktop_history.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/xvTX9IYmMp" -o "docs/screenshots/laptop_dashboard.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/VLMxgTLCPB" -o "docs/screenshots/laptop_manual.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/VdZVg22UTG" -o "docs/screenshots/laptop_history.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/avnCIUhVNY" -o "docs/screenshots/mobile_dashboard.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/YrWC6ADCcm" -o "docs/screenshots/mobile_manual.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/hB6vCr6jm7" -o "docs/screenshots/mobile_history.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/iJsQuwjsBo" -o "docs/screenshots/small_dashboard.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/pqtJBbCQWp" -o "docs/screenshots/small_manual.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/XRKAGjrxoG" -o "docs/screenshots/small_history.png"
+          curl -fsSL --retry 3 --max-time 60 "https://aka.doubaocdn.com/s/SjNn8yGGDa" -o "docs/screenshots/refresh_success.png"
+          test -s index.html && test -s app.js && test -s README.md
+      - name: Commit assets and remove helper files
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -f .deploy/trigger .github/workflows/apply-static.yml
+          git add index.html app.js README.md server/README.md docs
+          git commit -m "feat(ui): three-tab aluminum price dashboard, exports, refresh UI, mobile adaptation and docs"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && break
+            sleep 4
+          done
