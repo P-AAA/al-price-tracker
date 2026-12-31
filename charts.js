@@ -1,12 +1,12 @@
-/* charts.js — 所有 Chart.js 图表渲染与 PNG 导出（全局对象 AlCharts） */
+/* charts.js — 单一核心价格趋势图 + 独立导出画布（趋势图 PNG / 完整看板 PNG）（全局对象 AlCharts） */
 (function () {
   'use strict';
 
-  var REGISTRY = {};
-  var PALETTE = ['#1f5fbf', '#0f8b8d', '#d97706', '#7c3aed', '#be123c', '#4d7c0f', '#0369a1', '#a16207', '#64748b', '#9333ea'];
-  var STATUS_COLORS = { ok: '#2e7d32', suspect: '#d97706', stale: '#64748b', failed: '#b91c1c' };
-  var STATUS_LABELS = { ok: '正常 ok', suspect: '存疑 suspect', stale: '滞后 stale', failed: '失败 failed' };
+  var mainChart = null;
+  var PALETTE = ['#0e5a52', '#b45309', '#2c5f8a', '#6d4aa6', '#a33b2a', '#4b7a4f', '#8b4a78', '#5f6b66', '#3b7f8c', '#8a6a2f'];
   var colorMap = {};
+  var STATUS_TEXT = { ok: '正常', suspect: '存疑', stale: '滞后', failed: '失败' };
+  var FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
 
   function $(id) { return document.getElementById(id); }
   function num(v) { var n = Number(v); return (v === null || v === undefined || v === '' || isNaN(n)) ? null : n; }
@@ -21,377 +21,566 @@
     if (n === null) return '—';
     return (n > 0 ? '+' : '') + fmt(n);
   }
-  function validRec(r) {
-    if (r.status === 'failed') return false;
-    var a = avgOf(r);
-    return a !== null && a > 0;
+  function hashKey(str) {
+    var h = 0;
+    for (var i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    return Math.abs(h);
   }
   function colorFor(key) {
-    if (!colorMap[key]) {
-      var idx = Object.keys(colorMap).length % PALETTE.length;
-      colorMap[key] = PALETTE[idx];
-    }
+    if (!colorMap[key]) colorMap[key] = PALETTE[hashKey(key) % PALETTE.length];
     return colorMap[key];
   }
-  function uniq(arr) { var seen = {}, out = []; arr.forEach(function (x) { if (!seen[x]) { seen[x] = 1; out.push(x); } }); return out; }
-  function sortedDates(recs) { return uniq(recs.map(function (r) { return r.date; })).sort(); }
+  function uniq(arr) { var seen = {}, out = []; arr.forEach(function (x) { if (x !== null && x !== undefined && x !== '' && !seen[x]) { seen[x] = 1; out.push(x); } }); return out; }
   function addDays(dateStr, delta) {
     var d = new Date(dateStr + 'T00:00:00');
     d.setDate(d.getDate() + delta);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
-  function toggleEmpty(canvasId, isEmpty, msg) {
-    var el = $(canvasId + 'Empty');
-    if (!el) return;
-    if (msg) el.textContent = msg;
-    el.classList.toggle('show', !!isEmpty);
+  function validRec(r) {
+    if (String(r.status || '').toLowerCase() === 'failed') return false;
+    var a = avgOf(r);
+    return a !== null && a > 0;
   }
-  function destroy(id) {
-    if (REGISTRY[id]) { try { REGISTRY[id].destroy(); } catch (e) {} delete REGISTRY[id]; }
-  }
+  function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"]'/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
 
-  var baseOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    animation: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: {
-      legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, font: { size: 11 }, padding: 10 } },
-      tooltip: { titleFont: { size: 12 }, bodyFont: { size: 12 }, callbacks: {} }
-    },
-    scales: {
-      x: { ticks: { font: { size: 10.5 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }, grid: { color: '#eef2f7' } },
-      y: { ticks: { font: { size: 11 } }, grid: { color: '#eef2f7' } }
-    }
-  };
-  function cloneOptions() { return JSON.parse(JSON.stringify(baseOptions)); }
+  /* 构造同一 品种+类别 下的多来源曲线；不同类别绝不合并 */
+  function buildSeries(records, opts) {
+    opts = opts || {};
+    var spec = opts.spec, category = opts.category;
+    var selected = Array.isArray(opts.sources) ? opts.sources : null;
+    var range = opts.range || '30';
+    var scope = records.filter(function (r) { return validRec(r) && r.spec === spec && r.category === category; });
+    if (!scope.length) return { labels: [], datasets: [], minDate: '', maxDate: '', unit: '', units: [], empty: '当前品种 / 类别下暂无有效价格记录' };
+    var allDates = scope.map(function (r) { return r.date; }).sort();
+    var maxDate = allDates[allDates.length - 1];
+    var minDate;
+    if (range === 'all') minDate = allDates[0];
+    else minDate = addDays(maxDate, -(Math.max(1, Number(range)) - 1));
+    var inWindow = scope.filter(function (r) { return r.date >= minDate && r.date <= maxDate; });
+    if (Array.isArray(selected)) inWindow = inWindow.filter(function (r) { return selected.indexOf(sourceKeyOf(r)) >= 0 || selected.indexOf(r.source) >= 0; });
+    if (!inWindow.length) return { labels: [], datasets: [], minDate: addDays(maxDate, -(Math.max(1, Number(range || 30)) - 1)), maxDate: maxDate, unit: '', units: [], empty: '所选时间范围 / 来源下暂无记录' };
 
-  /* ---------------- 1. 价格趋势折线 ---------------- */
-  function renderTrend(filtered, days) {
-    var id = 'chartTrend';
-    destroy(id);
-    var recs = filtered.filter(validRec);
-    var note = $('trendNote');
-    if (!recs.length) {
-      toggleEmpty(id, true, '当前筛选下暂无有效价格记录');
-      if (note) note.textContent = '';
-      return;
-    }
-    var maxDate = recs.map(function (r) { return r.date; }).sort().slice(-1)[0];
-    var minDate = addDays(maxDate, -(days - 1));
-    var view = recs.filter(function (r) { return r.date >= minDate && r.date <= maxDate; });
-    if (!view.length) { toggleEmpty(id, true, '所选时间范围内暂无记录'); return; }
-    toggleEmpty(id, false);
-    var labels = sortedDates(view);
+    // 同一来源在该口径下若有多个市场，则按 来源+市场 分线；否则仅按来源
+    var marketCountBySource = {};
+    scope.forEach(function (r) {
+      if (!marketCountBySource[r.source]) marketCountBySource[r.source] = {};
+      marketCountBySource[r.source][r.market || '未知'] = 1;
+    });
     var groups = {};
-    view.forEach(function (r) {
-      var key = r.category + '·' + r.spec + '·' + r.market + '·' + r.source;
-      if (!groups[key]) groups[key] = { key: key, byDate: {} };
+    var order = [];
+    inWindow.forEach(function (r) {
+      var multiMarket = Object.keys(marketCountBySource[r.source] || {}).length > 1;
+      var key = r.source + '|' + (multiMarket ? (r.market || '未知') : '');
+      if (!groups[key]) {
+        var baseLabel = r.source + (multiMarket ? ' · ' + (r.market || '未知') : '');
+        if (r.origin === 'manual' && baseLabel.indexOf('人工') < 0) baseLabel += '（人工补录）';
+        groups[key] = { key: key, label: baseLabel, source: r.source, market: r.market || '', origin: r.origin || 'auto', byDate: {}, order: order.length };
+        order.push(key);
+      }
       groups[key].byDate[r.date] = r;
     });
-    var keys = Object.keys(groups).sort();
+    var labels = uniq(inWindow.map(function (r) { return r.date; })).sort();
+    var keys = Object.keys(groups).sort(function (a, b) {
+      var ga = groups[a], gb = groups[b];
+      if (ga.origin !== gb.origin) return ga.origin === 'auto' ? -1 : 1;
+      return ga.order - gb.order;
+    });
+    var units = uniq(inWindow.map(function (r) { return r.unit || ''; }).filter(Boolean));
+    var unit = units.length === 1 ? units[0] : (units[0] || '');
     var datasets = keys.map(function (key) {
       var g = groups[key];
       var meta = {};
       var data = labels.map(function (d) {
-        if (g.byDate[d]) { meta[d] = g.byDate[d]; return avgOf(g.byDate[d]); }
-        return null;
-      });
-      return {
-        label: key, data: data, _meta: meta,
-        borderColor: colorFor(key), backgroundColor: colorFor(key),
-        borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, tension: 0.2, spanGaps: true
-      };
-    });
-    var opts = cloneOptions();
-    opts.plugins.tooltip.callbacks.afterLabel = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
-      if (!m) return '';
-      var lines = [];
-      if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
-      lines.push('数据日期：' + (m.data_date || m.date) + '  状态：' + (STATUS_LABELS[m.status] || m.status));
-      if (m.change !== null && m.change !== undefined) lines.push('涨跌：' + fmtSigned(m.change));
-      if (m.contract) lines.push('合约：' + m.contract);
-      return lines;
-    };
-    REGISTRY[id] = new Chart($(id).getContext('2d'), { type: 'line', data: { labels: labels, datasets: datasets }, options: opts });
-    if (note) note.textContent = '当前窗口：' + minDate + ' ~ ' + maxDate + '（最近 ' + days + ' 天，按记录日期）；共 ' + datasets.length + ' 条序列。每条线为单一 类别·品种·市场·来源，不合并不同口径。';
-  }
-
-  /* ---------------- 2. 多来源 / 多市场对比（严格同一 spec + category） ---------------- */
-  function pickPrimaryGroup(recs, specFilter, catFilter) {
-    var valid = recs.filter(validRec);
-    var groups = {};
-    valid.forEach(function (r) {
-      var k = r.spec + '\u0001' + r.category;
-      if (!groups[k]) groups[k] = { spec: r.spec, category: r.category, count: 0, sources: {}, markets: {} };
-      groups[k].count++;
-      groups[k].sources[r.source] = 1;
-      groups[k].markets[r.market] = 1;
-    });
-    var list = Object.keys(groups).map(function (k) {
-      var g = groups[k];
-      g.sourceCount = Object.keys(g.sources).length;
-      return g;
-    });
-    if (!list.length) return null;
-    if (specFilter && catFilter) {
-      var hit = list.filter(function (g) { return g.spec === specFilter && g.category === catFilter; })[0];
-      if (hit) return hit;
-    }
-    list.sort(function (a, b) {
-      if (b.sourceCount !== a.sourceCount) return b.sourceCount - a.sourceCount;
-      var ap = a.category === '现货' ? 1 : 0, bp = b.category === '现货' ? 1 : 0;
-      if (bp !== ap) return bp - ap;
-      return b.count - a.count;
-    });
-    return list[0];
-  }
-
-  function renderCompare(filtered, specFilter, catFilter) {
-    var id = 'chartCompare';
-    destroy(id);
-    var note = $('compareNote');
-    var g = pickPrimaryGroup(filtered, specFilter, catFilter);
-    if (!g) {
-      toggleEmpty(id, true, '当前筛选下暂无多来源对比数据');
-      if (note) note.textContent = '';
-      return;
-    }
-    var recs = filtered.filter(function (r) { return validRec(r) && r.spec === g.spec && r.category === g.category; });
-    var labels = sortedDates(recs);
-    var series = {};
-    recs.forEach(function (r) {
-      var k = r.source + ' · ' + r.market;
-      if (!series[k]) series[k] = { byDate: {} };
-      series[k].byDate[r.date] = r;
-    });
-    var keys = Object.keys(series).sort();
-    var datasets = keys.map(function (k) {
-      var meta = {};
-      var data = labels.map(function (d) {
-        var r = series[k].byDate[d];
+        var r = g.byDate[d];
         if (r) { meta[d] = r; return avgOf(r); }
         return null;
       });
+      var color = colorFor(key);
       return {
-        label: k, data: data, _meta: meta,
-        borderColor: colorFor(g.category + '|' + k), backgroundColor: colorFor(g.category + '|' + k),
-        borderWidth: 2, pointRadius: 3, tension: 0.2, spanGaps: true
+        key: key, label: g.label, source: g.source, market: g.market, origin: g.origin,
+        data: data, _meta: meta,
+        borderColor: color, backgroundColor: color,
+        borderWidth: 2.1, pointRadius: window.innerWidth < 600 ? 2.2 : 2.8, pointHoverRadius: 5.2,
+        pointHitRadius: 14, pointBackgroundColor: '#ffffff', pointBorderColor: color, pointBorderWidth: 1.7,
+        tension: 0.25, spanGaps: true, fill: false
       };
     });
-    toggleEmpty(id, false);
-    var opts = cloneOptions();
-    opts.plugins.tooltip.callbacks.afterLabel = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
-      if (!m) return '';
-      var lines = ['来源：' + m.source + '  市场：' + m.market];
-      if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
-      lines.push('数据日期：' + (m.data_date || m.date) + '  状态：' + (STATUS_LABELS[m.status] || m.status));
-      if (m.contract) lines.push('合约：' + m.contract);
-      return lines;
-    };
-    REGISTRY[id] = new Chart($(id).getContext('2d'), { type: 'line', data: { labels: labels, datasets: datasets }, options: opts });
-    if (note) note.textContent = '当前对比口径：' + g.spec + ' · ' + g.category + '（共 ' + keys.length + ' 个来源/市场）；仅在相同 spec + category 内对比，期货 / 现货 / 基准价 / 废铝 / 钢厂采购价不混图。';
+    return { labels: labels, datasets: datasets, minDate: labels[0], maxDate: labels[labels.length - 1], unit: unit, units: units, empty: '' };
+  }
+  function sourceKeyOf(r) { return r.source; }
+
+  function rangeLabel(range, minDate, maxDate) {
+    if (!minDate || !maxDate) return '';
+    var r = range === 'all' ? '全部历史' : ('最近 ' + range + ' 天');
+    return r + ' · ' + minDate + ' ~ ' + maxDate;
   }
 
-  /* ---------------- 3. 基差 / 价差 ---------------- */
-  function renderBasis(dateFilteredAuto) {
-    var id = 'chartBasis';
-    destroy(id);
-    var note = $('basisNote');
-    var recs = dateFilteredAuto.filter(validRec);
-    var spotRecs = recs.filter(function (r) { return r.category === '现货' && r.spec === 'A00铝' && /长江/.test(r.market || ''); });
-    if (!spotRecs.length) spotRecs = recs.filter(function (r) { return r.category === '现货' && /长江/.test(r.market || ''); });
-    if (!spotRecs.length) spotRecs = recs.filter(function (r) { return r.category === '现货'; });
-    var futRecs = recs.filter(function (r) { return r.category === '期货'; });
-    var spotBy = {}, futBy = {};
-    spotRecs.forEach(function (r) { if (!spotBy[r.date]) spotBy[r.date] = r; });
-    futRecs.forEach(function (r) { if (!futBy[r.date]) futBy[r.date] = r; });
-    var dates = Object.keys(spotBy).filter(function (d) { return futBy[d]; }).sort();
-    if (!dates.length) {
-      toggleEmpty(id, true, '暂无基差数据（需同一记录日期同时存在现货与期货记录）');
+  function baseChartOptions(extra) {
+    var mobile = window.innerWidth < 600;
+    var opts = {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: 'index', intersect: false },
+      layout: { padding: { top: 6, right: 4, bottom: 0, left: 0 } },
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: {
+            usePointStyle: true, pointStyle: 'circle', boxWidth: 8, boxHeight: 8,
+            padding: mobile ? 9 : 12, font: { size: mobile ? 10.5 : 11.5, family: FONT }, color: '#3f4a44'
+          }
+        },
+        tooltip: {
+          backgroundColor: 'rgba(23,27,25,.94)', titleFont: { size: 12, family: FONT }, bodyFont: { size: 12, family: FONT },
+          padding: 10, cornerRadius: 7, displayColors: true, boxWidth: 8, boxHeight: 8, boxPadding: 3,
+          callbacks: {
+            title: function (items) {
+              return items && items.length ? items[0].label : '';
+            },
+            label: function (ctx) {
+              var v = ctx.parsed && ctx.parsed.y;
+              var unit = ctx.dataset._unit || '';
+              return ctx.dataset.label + '：' + fmt(v) + (unit ? ' ' + unit : '');
+            },
+            afterLabel: function (ctx) {
+              var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
+              if (!m) return '';
+              var lines = [];
+              if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
+              lines.push('数据日期：' + (m.data_date || m.date) + ' · 状态：' + (STATUS_TEXT[m.status] || m.status));
+              if (m.change !== null && m.change !== undefined) lines.push('涨跌：' + fmtSigned(m.change));
+              if (m.contract) lines.push('合约：' + m.contract);
+              if (m.origin === 'manual') lines.push('来源类型：人工补录（非自动抓取）');
+              return lines;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          border: { color: '#dfe4df' },
+          ticks: {
+            color: '#6b7570', font: { size: mobile ? 10 : 11, family: FONT }, maxRotation: 0, autoSkip: true,
+            maxTicksLimit: mobile ? 5 : 10,
+            callback: function (value, index) {
+              var raw = this.getLabelForValue(value);
+              if (this.chart.data.labels.length && String(this.chart.data.labels[0]).length === 10) {
+                var span = String(this.chart.data.labels[0]).slice(0, 4) !== String(this.chart.data.labels[this.chart.data.labels.length - 1]).slice(0, 4);
+                return span ? raw : raw.slice(5);
+              }
+              return raw;
+            }
+          }
+        },
+        y: {
+          grace: '6%',
+          grid: { color: '#edf0ed', drawTicks: false },
+          border: { display: false },
+          ticks: {
+            color: '#6b7570', font: { size: 11, family: FONT }, padding: 6,
+            callback: function (value) { return fmt(value); }
+          }
+        }
+      }
+    };
+    if (extra) {
+      Object.keys(extra).forEach(function (k) {
+        if (k === 'plugins') Object.keys(extra.plugins).forEach(function (p) { opts.plugins[p] = extra.plugins[p]; });
+        else if (k === 'scales') Object.keys(extra.scales).forEach(function (s) { opts.scales[s] = Object.assign(opts.scales[s] || {}, extra.scales[s]); });
+        else opts[k] = extra[k];
+      });
+    }
+    return opts;
+  }
+
+  function setEmpty(show, msg) {
+    var el = $('chartTrendEmpty');
+    if (!el) return;
+    if (msg) el.textContent = msg;
+    el.classList.toggle('show', !!show);
+  }
+
+  var _touchHandler = null;
+  var _touchCanvas = null;
+  function bindTouchTooltip(canvas, chart) {
+    if (_touchCanvas && _touchHandler) { try { _touchCanvas.removeEventListener('touchstart', _touchHandler); _touchCanvas.removeEventListener('touchmove', _touchHandler); } catch (e) {} }
+    _touchHandler = function (e) {
+      if (!mainChart || mainChart !== chart) return;
+      var t = e.touches && e.touches[0];
+      if (!t) return;
+      var rect = canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      var x = t.clientX - rect.left;
+      var rawIdx = chart.scales.x.getValueForPixel(x);
+      if (rawIdx === null || rawIdx === undefined || isNaN(rawIdx)) return;
+      var maxIdx = chart.data.labels.length - 1;
+      var idx = Math.max(0, Math.min(maxIdx, Math.round(rawIdx)));
+      function activeAt(i) {
+        var a = [];
+        chart.data.datasets.forEach(function (ds, di) { if (ds.data[i] !== null && ds.data[i] !== undefined) a.push({ datasetIndex: di, index: i }); });
+        return a;
+      }
+      var active = activeAt(idx);
+      if (!active.length) {
+        for (var d = 1; d <= 14 && !active.length; d++) {
+          if (idx + d <= maxIdx) active = activeAt(idx + d);
+          if (!active.length && idx - d >= 0) active = activeAt(idx - d);
+          if (active.length) idx = active[0].index;
+        }
+      }
+      if (!active.length) return;
+      var first = active[0];
+      var px = chart.scales.x.getPixelForValue(idx);
+      var py = chart.scales.y.getPixelForValue(chart.data.datasets[first.datasetIndex].data[idx]);
+      chart.tooltip.setActiveElements(active, { x: px, y: py });
+      chart.update('none');
+      if (e.cancelable) e.preventDefault();
+    };
+    _touchCanvas = canvas;
+    canvas.addEventListener('touchstart', _touchHandler, { passive: false });
+    canvas.addEventListener('touchmove', _touchHandler, { passive: false });
+  }
+
+  function renderTrend(records, opts) {
+    opts = opts || {};
+    var canvas = $('chartTrend');
+    if (!canvas || !window.Chart) { setEmpty(true, '图表组件未加载'); return; }
+    if (mainChart) { try { mainChart.destroy(); } catch (e) {} mainChart = null; }
+    var built = buildSeries(records, opts);
+    var note = $('trendNote');
+    var sub = $('trendSub');
+    if (sub) sub.textContent = (opts.spec || '') + ' · ' + (opts.category || '') + ' — 同一品种与类别内按来源分线，不同价格类别不混合；人工补录作为独立来源参与。';
+    if (!built.datasets.length) {
+      setEmpty(true, built.empty || '暂无数据');
       if (note) note.textContent = '';
       return;
     }
-    var meta = {};
-    var data = dates.map(function (d) {
-      var s = spotBy[d], f = futBy[d];
-      var diff = avgOf(s) - avgOf(f);
-      meta[d] = { basis: diff, s: s, f: f };
-      return diff;
-    });
-    toggleEmpty(id, false);
-    var opts = cloneOptions();
-    opts.plugins.legend.display = false;
-    opts.plugins.tooltip.callbacks.label = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
-      if (!m) return '';
-      return '基差（现货均价 − 期货）：' + fmtSigned(m.basis);
+    setEmpty(false);
+    built.datasets.forEach(function (ds) { ds._unit = built.unit; });
+    var chartOptions = baseChartOptions({});
+    if (built.unit && window.innerWidth >= 600) {
+      chartOptions.scales.y.title = { display: true, text: '单位：' + built.unit, color: '#7a857f', font: { size: 11, family: FONT }, padding: { bottom: 2 } };
+    }
+    chartOptions.scales.x.ticks.callback = function (value) {
+      var raw = this.getLabelForValue(value);
+      var labels = this.chart.data.labels || [];
+      if (labels.length && String(labels[0]).length === 10) {
+        var span = String(labels[0]).slice(0, 4) !== String(labels[labels.length - 1]).slice(0, 4);
+        return span ? raw : raw.slice(5);
+      }
+      return raw;
     };
-    opts.plugins.tooltip.callbacks.afterLabel = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.label];
-      if (!m) return '';
-      return [
-        '现货：' + m.s.source + ' ' + m.s.market + ' ' + fmt(avgOf(m.s)) + '（数据日期 ' + (m.s.data_date || m.s.date) + '）',
-        '期货：' + m.f.source + ' ' + (m.f.contract || '') + ' ' + fmt(avgOf(m.f)) + '（数据日期 ' + (m.f.data_date || m.f.date) + '）'
+    chartOptions.plugins.tooltip.callbacks.title = function (items) { return items && items.length ? '日期：' + items[0].label : ''; };
+    mainChart = new window.Chart(canvas.getContext('2d'), { type: 'line', data: { labels: built.labels, datasets: built.datasets }, options: chartOptions });
+    bindTouchTooltip(canvas, mainChart);
+    if (note) {
+      var parts = [
+        '统计区间：' + built.minDate + ' ~ ' + built.maxDate + '（按记录日期，' + (opts.range === 'all' ? '全部历史' : '最近 ' + opts.range + ' 天') + '）',
+        '共 ' + built.datasets.length + ' 条来源曲线',
+        built.units.length > 1 ? '注意：当前包含不同单位（' + built.units.join(' / ') + '），请核对口径' : (built.unit ? '单位：' + built.unit : ''),
+        '悬停或触摸数据点查看日期与价格'
       ];
-    };
-    REGISTRY[id] = new Chart($(id).getContext('2d'), {
-      type: 'bar',
-      data: { labels: dates, datasets: [{
-        label: '长江 A00铝现货均价 − SHFE 沪铝主力结算价', data: data, _meta: meta,
-        backgroundColor: data.map(function (v) { return v >= 0 ? 'rgba(31,95,191,.65)' : 'rgba(190,18,60,.6)'; }),
-        borderColor: data.map(function (v) { return v >= 0 ? '#1f5fbf' : '#be123c'; }),
-        borderWidth: 1, borderRadius: 3, maxBarThickness: 46
-      }] },
-      options: opts
+      note.textContent = parts.filter(Boolean).join(' · ');
+    }
+  }
+
+  /* 创建离屏 Chart.js 趋势画布（白底，用于导出） */
+  function renderOffscreenTrend(built, width, height, opts) {
+    opts = opts || {};
+    var canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    var datasets = built.datasets.map(function (ds) {
+      return Object.assign({}, ds, { _unit: built.unit, borderWidth: 2.6, pointRadius: 3.4, pointHoverRadius: 5 });
     });
-    if (note) note.textContent = '口径：长江 A00铝现货均价 − SHFE 沪铝主力结算价（按记录日期配对，仅取当日同时存在现货与期货的记录；受日期范围与来源多选影响，不受品种/类别单选限制）。';
-  }
-
-  /* ---------------- 4. 来源对比柱状图 ---------------- */
-  function renderBar(filtered, specFilter, catFilter) {
-    var id = 'chartBar';
-    destroy(id);
-    var note = $('barNote');
-    var g = pickPrimaryGroup(filtered, specFilter, catFilter);
-    if (!g) { toggleEmpty(id, true, '当前筛选下暂无来源对比数据'); if (note) note.textContent = ''; return; }
-    var recs = filtered.filter(function (r) { return validRec(r) && r.spec === g.spec && r.category === g.category; });
-    var latest = recs.map(function (r) { return r.date; }).sort().slice(-1)[0];
-    var rows = recs.filter(function (r) { return r.date === latest; });
-    var map = {};
-    rows.forEach(function (r) { map[r.source + ' · ' + r.market] = r; });
-    var keys = Object.keys(map).sort();
-    if (!keys.length) { toggleEmpty(id, true, '暂无数据'); return; }
-    toggleEmpty(id, false);
-    var opts = cloneOptions();
-    opts.plugins.legend.display = false;
-    opts.scales.x.distribution = 'series';
-    opts.scales.x.ticks.maxRotation = 25;
-    opts.scales.x.ticks.autoSkip = false;
-    opts.scales.x.ticks.maxTicksLimit = 20;
-    var dataset = {
-      label: latest + ' 价格',
-      data: keys.map(function (k) { return avgOf(map[k]); }),
-      _meta: keys.map(function (k) { return map[k]; }),
-      backgroundColor: keys.map(function (k) {
-        var st = map[k].status;
-        return st === 'suspect' ? 'rgba(217,119,6,.65)' : st === 'stale' ? 'rgba(100,116,139,.55)' : 'rgba(31,95,191,.65)';
-      }),
-      borderColor: keys.map(function (k) {
-        var st = map[k].status;
-        return st === 'suspect' ? '#b45309' : st === 'stale' ? '#475569' : '#1f5fbf';
-      }),
-      borderWidth: 1, borderRadius: 4, maxBarThickness: 90
+    var plugins = {
+      legend: {
+        position: 'bottom',
+        labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 9, boxHeight: 9, padding: 16, font: { size: 14, family: FONT }, color: '#3f4a44' }
+      },
+      tooltip: { enabled: false }
     };
-    opts.plugins.tooltip.callbacks.label = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.dataIndex];
-      if (!m) return '';
-      return '均价/价格：' + fmt(avgOf(m)) + (m.unit ? ' ' + m.unit : '');
+    if (opts.title) {
+      plugins.title = {
+        display: true, text: opts.title, align: 'start', color: '#171b19',
+        font: { size: 24, weight: '600', family: FONT }, padding: { top: 2, bottom: 4 }
+      };
+      plugins.subtitle = {
+        display: true, text: opts.subtitle || '', align: 'start', color: '#65706a',
+        font: { size: 13.5, family: FONT }, padding: { bottom: 12 }
+      };
+    }
+    var footerPlugin = {
+      id: 'alFooter',
+      afterDraw: function (chart) {
+        if (!opts.footer) return;
+        var ctx = chart.ctx;
+        ctx.save();
+        ctx.font = '12px ' + FONT;
+        ctx.fillStyle = '#7a857f';
+        ctx.textAlign = 'left';
+        var ca = chart.chartArea || (chart.layout && chart.layout.chartArea); ctx.fillText(opts.footer, ca ? ca.left : 20, chart.height - 8);
+        ctx.restore();
+      }
     };
-    opts.plugins.tooltip.callbacks.afterLabel = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.dataIndex];
-      if (!m) return '';
-      var lines = [];
-      if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
-      lines.push('类别：' + m.category + '  数据日期：' + (m.data_date || m.date));
-      lines.push('状态：' + (STATUS_LABELS[m.status] || m.status));
-      if (m.contract) lines.push('合约：' + m.contract);
-      return lines;
-    };
-    REGISTRY[id] = new Chart($(id).getContext('2d'), { type: 'bar', data: { labels: keys, datasets: [dataset] }, options: opts });
-    if (note) note.textContent = '日期 ' + latest + '（' + g.spec + ' · ' + g.category + '）；仅同一 spec + category 内对比；柱色：蓝=正常，橙=存疑，灰=滞后。';
-  }
-
-  /* ---------------- 5. 状态分布 ---------------- */
-  function renderStatus(filtered) {
-    var id = 'chartStatus';
-    destroy(id);
-    var counts = { ok: 0, suspect: 0, stale: 0, failed: 0 };
-    filtered.forEach(function (r) { if (counts[r.status] !== undefined) counts[r.status]++; });
-    var total = counts.ok + counts.suspect + counts.stale + counts.failed;
-    var note = $('statusNote');
-    if (!total) { toggleEmpty(id, true, '暂无数据'); if (note) note.textContent = ''; return; }
-    var order = ['ok', 'suspect', 'stale', 'failed'];
-    var labels = [], data = [], bg = [], bd = [];
-    order.forEach(function (k) {
-      if (counts[k] > 0) { labels.push(STATUS_LABELS[k]); data.push(counts[k]); bg.push(STATUS_COLORS[k] + 'cc'); bd.push(STATUS_COLORS[k]); }
+    var chart = new window.Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: { labels: built.labels, datasets: datasets },
+      options: {
+        responsive: false,
+        maintainAspectRatio: false,
+        animation: false,
+        devicePixelRatio: 2,
+        layout: { padding: { top: opts.title ? 22 : 12, right: 18, bottom: opts.footer ? 30 : 12, left: 12 } },
+        plugins: plugins,
+        scales: {
+          x: {
+            grid: { display: false }, border: { color: '#dfe4df' },
+            ticks: { color: '#6b7570', font: { size: 12, family: FONT }, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }
+          },
+          y: {
+            grace: '6%', grid: { color: '#edf0ed', drawTicks: false }, border: { display: false },
+            title: built.unit ? { display: true, text: '单位：' + built.unit, color: '#65706a', font: { size: 12, family: FONT } } : undefined,
+            ticks: { color: '#6b7570', font: { size: 12, family: FONT }, callback: function (v) { return fmt(v); } }
+          }
+        }
+      },
+      plugins: [footerPlugin]
     });
-    toggleEmpty(id, false);
-    var opts = cloneOptions();
-    opts.plugins.legend.position = 'right';
-    opts.scales = {};
-    REGISTRY[id] = new Chart($(id).getContext('2d'), {
-      type: 'doughnut',
-      data: { labels: labels, datasets: [{ data: data, backgroundColor: bg, borderColor: bd, borderWidth: 1 }] },
-      options: opts
+    return { chart: chart, canvas: canvas };
+  }
+
+  function canvasToBlob(canvas, filename, cb) {
+    canvas.toBlob(function (blob) {
+      if (!blob) { if (cb) cb(null); return; }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1600);
+      if (cb) cb(blob);
+    }, 'image/png');
+  }
+
+  /* 单独导出趋势图 PNG：含标题、图例、日期范围、单位、来源说明 */
+  function exportTrendPng(series, filename) {
+    if (!window.Chart) { if (window.alert) window.alert('图表组件未加载，无法导出趋势图'); return false; }
+    if (!series || !series.datasets || !series.datasets.length) {
+      if (window.alert) window.alert('当前没有可导出的趋势数据');
+      return false;
+    }
+    var title = '价格趋势 · ' + series.spec + '（' + series.category + '）';
+    var subtitle = '统计区间：' + series.minDate + ' ~ ' + series.maxDate + '　·　单位：' + (series.unit || '—') + '　·　按来源分线，不同类别不混合';
+    var footer = '数据来源：SHFE 沪铝期货（主源）· CCMN 长江现货 A00铝 · MetalCharts 备援 · 人工补录不自动抓取 Mysteel';
+    var out = renderOffscreenTrend(series, 1400, 760, { title: title, subtitle: subtitle, footer: footer });
+    // 白底合成，防止透明背景在部分查看器中变黑
+    var finalCanvas = document.createElement('canvas');
+    finalCanvas.width = out.canvas.width;
+    finalCanvas.height = out.canvas.height;
+    var fctx = finalCanvas.getContext('2d');
+    fctx.fillStyle = '#ffffff';
+    fctx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
+    fctx.drawImage(out.canvas, 0, 0);
+    try { out.chart.destroy(); } catch (e) {}
+    canvasToBlob(finalCanvas, filename || ('铝价趋势_' + series.spec + '_' + series.maxDate + '.png'));
+    return true;
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+    var line = '';
+    var lines = [];
+    for (var i = 0; i < text.length; i++) {
+      var test = line + text[i];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = text[i];
+        if (maxLines && lines.length >= maxLines) break;
+      } else line = test;
+    }
+    if (line && (!maxLines || lines.length < maxLines)) lines.push(line);
+    lines.forEach(function (l, idx) { ctx.fillText(l, x, y + idx * lineHeight); });
+    return lines.length;
+  }
+
+  /* 导出完整看板 PNG：独立标准导出布局，不截当前屏幕、不改页面布局 */
+  function exportDashboardPng(payload) {
+    if (!window.Chart) { if (window.alert) window.alert('图表组件未加载，无法导出看板图片'); return false; }
+    var d = payload || {};
+    var kpis = d.kpis || [];
+    var W = 1600, M = 56, scale = 2;
+    var kpiCols = Math.max(1, Math.min(kpis.length || 1, 4));
+    var kpiRows = Math.max(1, Math.ceil((kpis.length || 1) / kpiCols));
+    var headerH = 118;
+    var kpiCardH = 126, kpiGap = 16;
+    var kpiH = kpiRows * kpiCardH + (kpiRows - 1) * kpiGap;
+    var trendH = 640;
+    var recentRows = (d.recent || []).length;
+    var recentH = 62 + 34 + recentRows * 34 + 20;
+    var footerH = 104;
+    var H = headerH + kpiH + 24 + trendH + 24 + recentH + 18 + footerH + 20;
+
+    var canvas = document.createElement('canvas');
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    var ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#f3f4f1';
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+
+    // 顶部标题
+    var y = 38;
+    roundRect(ctx, M, y, 44, 44, 10);
+    ctx.fillStyle = '#0e5a52'; ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(M + 13, y + 32); ctx.lineTo(M + 13, y + 23); ctx.moveTo(M + 22, y + 32); ctx.lineTo(M + 22, y + 13); ctx.moveTo(M + 31, y + 32); ctx.lineTo(M + 31, y + 19); ctx.stroke();
+    ctx.fillStyle = '#171b19';
+    ctx.font = '600 32px ' + FONT;
+    ctx.fillText('铝价数据看板', M + 60, y + 30);
+    ctx.font = '14px ' + FONT;
+    ctx.fillStyle = '#65706a';
+    ctx.fillText('生成时间：' + (d.generatedAt || '') + '　·　' + (d.scopeText || ''), M + 60, y + 52);
+    ctx.textAlign = 'right';
+    ctx.font = '13px ' + FONT;
+    ctx.fillStyle = '#65706a';
+    ctx.fillText(d.rangeText || '', W - M, y + 30);
+    ctx.textAlign = 'left';
+
+    // KPI 卡片
+    var ky = headerH;
+    var cardW = (W - M * 2 - kpiGap * (kpiCols - 1)) / kpiCols;
+    if (!kpis.length) {
+      roundRect(ctx, M, ky, W - M * 2, kpiCardH, 14); ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.fillStyle = '#65706a'; ctx.font = '18px ' + FONT; ctx.fillText('暂无有效价格数据', M + 24, ky + 68);
+    }
+    kpis.forEach(function (k, i) {
+      var col = i % kpiCols, row = Math.floor(i / kpiCols);
+      var x = M + col * (cardW + kpiGap), cy = ky + row * (kpiCardH + kpiGap);
+      roundRect(ctx, x, cy, cardW, kpiCardH, 14);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = '#e2e6e1'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = '#65706a'; ctx.font = '14px ' + FONT;
+      ctx.fillText(k.name || '', x + 18, cy + 28);
+      ctx.textAlign = 'right';
+      ctx.font = '12px ' + FONT;
+      ctx.fillStyle = k.manual ? '#5b3f96' : '#65706a';
+      ctx.fillText(k.tag || '', x + cardW - 18, cy + 28);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#171b19'; ctx.font = '600 30px ' + FONT;
+      var valText = (k.value === null || k.value === undefined || k.value === '') ? '—' : String(k.value);
+      ctx.fillText(valText, x + 18, cy + 68);
+      var vw = ctx.measureText(valText).width;
+      ctx.font = '13px ' + FONT; ctx.fillStyle = '#65706a';
+      ctx.fillText(k.unit || '', x + 22 + vw, cy + 68);
+      ctx.font = '600 15px ' + FONT;
+      ctx.fillStyle = k.changeDir === 'up' ? '#c03a2b' : k.changeDir === 'down' ? '#187a55' : '#65706a';
+      ctx.fillText(k.changeText || '—', x + 18, cy + 93);
+      ctx.font = '12px ' + FONT; ctx.fillStyle = '#65706a';
+      ctx.fillText(k.footText || '', x + 18, cy + 113);
     });
-    if (note) note.textContent = '当前筛选下共 ' + total + ' 条记录：' + order.map(function (k) { return STATUS_LABELS[k] + ' ' + counts[k]; }).join('，') + '。';
-  }
 
-  /* ---------------- 6. 手工录入图 ---------------- */
-  function renderManual(manualRecords) {
-    var id = 'chartManual';
-    destroy(id);
-    var recs = manualRecords.filter(function (r) { return avgOf(r) !== null; });
-    if (!recs.length) { toggleEmpty(id, true, '暂无手工录入记录'); return; }
-    recs = recs.slice().sort(function (a, b) { return String(a.date + (a.time || '')).localeCompare(String(b.date + (b.time || ''))); });
-    var labels = recs.map(function (r) { return r.date + ' ' + (r.spec || '') + (r.market ? '(' + r.market + ')' : ''); });
-    var opts = cloneOptions();
-    opts.plugins.legend.display = false;
-    opts.scales.x.ticks.maxRotation = 25;
-    opts.scales.x.ticks.autoSkip = false;
-    opts.scales.x.ticks.maxTicksLimit = 20;
-    var ds = {
-      label: '人工录入（非自动抓取）',
-      data: recs.map(avgOf), _meta: recs,
-      backgroundColor: recs.map(function (r) { return colorFor('manual|' + r.category) + 'aa'; }),
-      borderColor: recs.map(function (r) { return colorFor('manual|' + r.category); }),
-      borderWidth: 1, borderRadius: 4, maxBarThickness: 70
-    };
-    opts.plugins.tooltip.callbacks.label = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.dataIndex];
-      if (!m) return '';
-      return '均价/价格：' + fmt(avgOf(m)) + (m.unit ? ' ' + m.unit : '');
-    };
-    opts.plugins.tooltip.callbacks.afterLabel = function (ctx) {
-      var m = ctx.dataset._meta && ctx.dataset._meta[ctx.dataIndex];
-      if (!m) return '';
-      var lines = ['类别：' + m.category + '  来源：' + m.source + '（人工录入，非自动抓取）'];
-      if (m.price_low !== null && m.price_low !== undefined) lines.push('区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high));
-      if (m.change !== null && m.change !== undefined) lines.push('涨跌：' + fmtSigned(m.change));
-      if (m.note) lines.push('备注：' + m.note);
-      return lines;
-    };
-    toggleEmpty(id, false);
-    REGISTRY[id] = new Chart($(id).getContext('2d'), { type: 'bar', data: { labels: labels, datasets: [ds] }, options: opts });
-  }
+    // 趋势面板
+    var ty = ky + kpiH + 24;
+    roundRect(ctx, M, ty, W - M * 2, trendH, 16);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.strokeStyle = '#e2e6e1'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#171b19'; ctx.font = '600 21px ' + FONT;
+    ctx.fillText('价格趋势 · ' + (d.specLabel || ''), M + 22, ty + 36);
+    ctx.fillStyle = '#65706a'; ctx.font = '13.5px ' + FONT;
+    ctx.fillText('统计区间：' + (d.trendRangeText || '') + '　·　按来源分线，悬停数据仅看板内展示，不同价格类别不混合', M + 22, ty + 59);
+    if (d.trendSeries && d.trendSeries.datasets && d.trendSeries.datasets.length) {
+      var out = renderOffscreenTrend(d.trendSeries, W - M * 2 - 32, trendH - 84, {
+        title: '', subtitle: '', footer: '数据来源：SHFE 沪铝期货（主源）· CCMN 长江现货 A00铝 · MetalCharts 备援 · 人工补录不自动抓取 Mysteel'
+      });
+      ctx.drawImage(out.canvas, M + 16, ty + 72, W - M * 2 - 32, trendH - 84);
+      try { out.chart.destroy(); } catch (e) {}
+    } else {
+      ctx.fillStyle = '#65706a'; ctx.font = '16px ' + FONT;
+      ctx.fillText('暂无趋势数据', M + 40, ty + 220);
+    }
 
-  /* ---------------- PNG 导出 ---------------- */
-  function exportPng(canvasId, filename) {
-    var chart = REGISTRY[canvasId];
-    if (!chart) { alert('当前图表暂无数据，无法导出 PNG'); return; }
-    var src = chart.canvas;
-    var out = document.createElement('canvas');
-    var scale = 2;
-    out.width = src.width * scale;
-    out.height = src.height * scale;
-    var ctx = out.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, out.width, out.height);
-    ctx.drawImage(src, 0, 0, out.width, out.height);
-    var a = document.createElement('a');
-    a.href = out.toDataURL('image/png');
-    a.download = (filename || canvasId) + '_' + new Date().toISOString().slice(0, 10) + '.png';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    // 最近记录
+    var ry = ty + trendH + 24;
+    roundRect(ctx, M, ry, W - M * 2, recentH, 16);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.strokeStyle = '#e2e6e1'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#171b19'; ctx.font = '600 18px ' + FONT;
+    ctx.fillText('最近 ' + recentRows + ' 条价格记录', M + 22, ry + 32);
+    var cols = [
+      { k: 'date', label: '日期', x: M + 22, w: 110 },
+      { k: 'spec', label: '品种 / 类别', x: M + 140, w: 200 },
+      { k: 'source', label: '来源', x: M + 350, w: 390 },
+      { k: 'market', label: '市场', x: M + 750, w: 170 },
+      { k: 'price', label: '均价', x: M + 1000, w: 150, right: true },
+      { k: 'change', label: '涨跌', x: M + 1160, w: 140, right: true },
+      { k: 'status', label: '状态', x: M + 1320, w: 140 }
+    ];
+    var hy = ry + 58;
+    ctx.font = '12px ' + FONT; ctx.fillStyle = '#7a857f';
+    cols.forEach(function (c) {
+      ctx.textAlign = c.right ? 'right' : 'left';
+      ctx.fillText(c.label, c.right ? c.x + c.w : c.x, hy);
+    });
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = '#e7ebe7'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(M + 18, hy + 8); ctx.lineTo(W - M - 18, hy + 8); ctx.stroke();
+    (d.recent || []).forEach(function (r, idx) {
+      var rowY = hy + 34 + idx * 34;
+      if (idx > 0) {
+        ctx.strokeStyle = '#f0f2f0'; ctx.beginPath(); ctx.moveTo(M + 18, rowY - 22); ctx.lineTo(W - M - 18, rowY - 22); ctx.stroke();
+      }
+      cols.forEach(function (c) {
+        ctx.font = c.k === 'price' ? '600 13px ' + FONT : '13px ' + FONT;
+        ctx.fillStyle = c.k === 'change' ? (r.changeDir === 'up' ? '#c03a2b' : r.changeDir === 'down' ? '#187a55' : '#65706a') : '#26302b';
+        ctx.textAlign = c.right ? 'right' : 'left';
+        var txt = r[c.k] === null || r[c.k] === undefined ? '—' : String(r[c.k]);
+        // 裁剪过长文本
+        var maxW = c.w - 8;
+        if (ctx.measureText(txt).width > maxW) {
+          while (txt.length > 1 && ctx.measureText(txt + '…').width > maxW) txt = txt.slice(0, -1);
+          txt += '…';
+        }
+        ctx.fillText(txt, c.right ? c.x + c.w : c.x, rowY);
+      });
+      ctx.textAlign = 'left';
+    });
+    if (!recentRows) {
+      ctx.fillStyle = '#65706a'; ctx.font = '14px ' + FONT; ctx.fillText('暂无记录', M + 24, hy + 36);
+    }
+
+    // 页脚说明
+    var fy = ry + recentH + 18;
+    ctx.fillStyle = '#65706a'; ctx.font = '12.5px ' + FONT;
+    var note = d.sourceNote || '数据来源：SHFE 沪铝期货（主源）· CCMN 长江现货 A00铝 · MetalCharts 备援 · 人工补录不自动抓取 Mysteel；期货价/现货价/基准价/人工钢厂与废铝价按类别区分，不混合计算。';
+    var lines = wrapText(ctx, note, M, fy + 18, W - M * 2, 20, 3);
+    ctx.fillStyle = '#8b948f'; ctx.font = '12px ' + FONT;
+    ctx.fillText('本图由静态看板按标准导出布局生成，非屏幕截图；每条记录可在看板追溯来源链接。', M, fy + 18 + lines * 20 + 8);
+
+    var filename = '铝价数据看板_' + (d.dateStamp || '') + '.png';
+    canvasToBlob(canvas, filename);
+    return true;
   }
 
   window.AlCharts = {
-    renderTrend: renderTrend, renderCompare: renderCompare, renderBasis: renderBasis,
-    renderBar: renderBar, renderStatus: renderStatus, renderManual: renderManual,
-    exportPng: exportPng, helpers: { avgOf: avgOf, num: num, fmt: fmt, fmtSigned: fmtSigned }
+    buildSeries: buildSeries,
+    renderTrend: renderTrend,
+    exportTrendPng: exportTrendPng,
+    exportDashboardPng: exportDashboardPng,
+    colorFor: colorFor,
+    fmt: fmt,
+    fmtSigned: fmtSigned
   };
 })();
