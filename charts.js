@@ -84,6 +84,78 @@
   }
   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
 
+  /* 涨跌颜色：统一读取 :root 的 CSS 变量（与页面 .up/.down/.flat 保持同一来源）；导出画布用同样的变量值 */
+  var CHANGE_FALLBACK = { up: '#DC4242', down: '#16A36A', flat: '#9299A5' };
+  function readCssVar(name, fallback) {
+    try {
+      var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+      return (v && String(v).trim()) || fallback;
+    } catch (e) { return fallback; }
+  }
+  function changeClassOf(v) { var n = num(v); return n === null ? '' : n > 0 ? 'up' : n < 0 ? 'down' : 'flat'; }
+  function changeColor(dir, neutral) {
+    var def = neutral || '#1f2937';
+    if (!dir) return def;
+    var varName = dir === 'up' ? '--change-up' : dir === 'down' ? '--change-down' : dir === 'flat' ? '--change-flat' : '';
+    return varName ? readCssVar(varName, CHANGE_FALLBACK[dir] || def) : def;
+  }
+  function hideHtmlTooltip(canvas) {
+    try {
+      var wrap = canvas && canvas.parentElement;
+      var el = wrap && wrap.querySelector('.chart-tooltip');
+      if (el) el.classList.remove('show');
+    } catch (e) {}
+  }
+  /* 外部 HTML 提示框：只给“涨跌”数值着色，其余文字保持提示框中性色；桌面悬停与手机触摸共用 */
+  function renderHtmlTooltip(context) {
+    var chart = context.chart, tooltip = context.tooltip;
+    var canvas = chart && chart.canvas, wrap = canvas && canvas.parentElement;
+    if (!wrap) return;
+    var el = wrap.querySelector('.chart-tooltip');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'chart-tooltip';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      wrap.appendChild(el);
+    }
+    var points = (tooltip && tooltip.dataPoints) || [];
+    if (!points.length || !tooltip.opacity) { el.classList.remove('show'); return; }
+    var mobile = window.innerWidth < 600;
+    var html = '<div class="ct-title">日期：' + esc(points[0].label) + '</div>';
+    points.forEach(function (pt) {
+      var ds = pt.dataset || {};
+      var m = (ds._meta && ds._meta[pt.label]) || {};
+      var color = ds.borderColor || ds.backgroundColor || '#ffffff';
+      var unit = m.unit || ds._unit || '';
+      var priceLine = (mobile ? (m.source || ds.source || '—') : (ds.label || m.source || '—')) + '：' + fmt(pt.parsed && pt.parsed.y) + (unit ? ' ' + unit : '');
+      var rows = [];
+      if (!mobile) rows.push('<div class="ct-row">来源：' + esc(m.source || '—') + '</div>');
+      rows.push('<div class="ct-row">品种：' + esc(m.spec || '—') + ' · 类别：' + esc(m.category || '—') + ' · 市场：' + esc(m.market || '—') + '</div>');
+      if (m.price_low !== null && m.price_low !== undefined) rows.push('<div class="ct-row">区间：' + fmt(m.price_low) + ' ~ ' + fmt(m.price_high) + '</div>');
+      rows.push('<div class="ct-row">数据日期：' + esc(m.data_date || m.date || '—') + ' · 状态：' + esc(STATUS_TEXT[m.status] || m.status || '—') + (m.unit ? ' · 单位：' + esc(m.unit) : '') + '</div>');
+      var ccls = changeClassOf(m.change);
+      rows.push('<div class="ct-row">涨跌：<span' + (ccls ? ' class="' + ccls + '"' : '') + '>' + esc(fmtSigned(m.change)) + '</span></div>');
+      if (m.contract) rows.push('<div class="ct-row">合约：' + esc(m.contract) + '</div>');
+      if (m.origin === 'manual') rows.push('<div class="ct-row">来源类型：人工补录（非自动抓取）</div>');
+      html += '<div class="ct-item"><div class="ct-head"><span class="ct-dot" style="background:' + esc(color) + '"></span><span>' + esc(priceLine) + '</span></div>' + rows.join('') + '</div>';
+    });
+    el.innerHTML = html;
+    el.classList.add('show');
+    var tw = el.offsetWidth, th = el.offsetHeight;
+    var cRect = canvas.getBoundingClientRect(), wRect = wrap.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var leftV = cRect.left + tooltip.caretX + 14;
+    if (leftV + tw > vw - 8) leftV = cRect.left + tooltip.caretX - tw - 14;
+    leftV = Math.max(8, Math.min(leftV, Math.max(8, vw - tw - 8)));
+    var topV = cRect.top + tooltip.caretY - th / 2;
+    topV = Math.max(8, Math.min(topV, Math.max(8, vh - th - 8)));
+    el.style.left = Math.round(leftV - wRect.left) + 'px';
+    el.style.top = Math.round(topV - wRect.top) + 'px';
+    /* 仅当来源过多、提示框超过整个可视高度时才允许在提示框内滚动查看 */
+    el.style.pointerEvents = (el.scrollHeight > el.clientHeight + 1) ? 'auto' : 'none';
+  }
+
   /* 构造趋势曲线：
      - scope=all 全部来源；scope=spec 指定品种；scope=category 指定类别
      - 不再按 mode/单一品种提前过滤；来源多选按 source 过滤，默认（null）为全部有效来源
@@ -219,6 +291,7 @@
           }
         },
         tooltip: {
+          enabled: false, external: renderHtmlTooltip,
           backgroundColor: 'rgba(15,27,45,.96)', titleFont: { size: 12, family: FONT }, bodyFont: { size: 12, family: FONT },
           padding: 10, cornerRadius: 7, displayColors: true, boxWidth: 8, boxHeight: 8, boxPadding: 3,
           callbacks: {
@@ -343,6 +416,7 @@
     var canvas = $('chartTrend');
     if (!canvas || !window.Chart) { setEmpty(true, '图表组件未加载'); return; }
     if (mainChart) { try { mainChart.destroy(); } catch (e) {} mainChart = null; }
+    hideHtmlTooltip(canvas);
     var built = buildSeries(records, opts);
     var note = $('trendNote');
     var sub = $('trendSub');
@@ -352,6 +426,7 @@
     }
     if (!built.datasets.length) {
       setEmpty(true, built.empty || '暂无数据');
+      hideHtmlTooltip(canvas);
       if (note) note.textContent = '';
       return;
     }
@@ -587,7 +662,7 @@
       ctx.font = '13px ' + FONT; ctx.fillStyle = '#475569';
       ctx.fillText(k.unit || '', x + 22 + vw, cy + 68);
       ctx.font = '600 15px ' + FONT;
-      ctx.fillStyle = k.changeDir === 'up' ? '#dc2626' : k.changeDir === 'down' ? '#2563eb' : '#475569';
+      ctx.fillStyle = k.changeDir ? changeColor(k.changeDir, '#475569') : '#475569';
       ctx.fillText(k.changeText || '—', x + 18, cy + 93);
       ctx.font = '12px ' + FONT; ctx.fillStyle = '#475569';
       ctx.fillText(k.footText || '', x + 18, cy + 113);
@@ -645,7 +720,7 @@
       }
       cols.forEach(function (c) {
         ctx.font = c.k === 'price' ? '600 13px ' + FONT : '13px ' + FONT;
-        ctx.fillStyle = c.k === 'change' ? (r.changeDir === 'up' ? '#dc2626' : r.changeDir === 'down' ? '#2563eb' : '#475569') : '#1f2937';
+        ctx.fillStyle = c.k === 'change' ? changeColor(r.changeDir, '#1f2937') : '#1f2937';
         ctx.textAlign = c.right ? 'right' : 'left';
         var txt = r[c.k] === null || r[c.k] === undefined ? '—' : String(r[c.k]);
         // 裁剪过长文本

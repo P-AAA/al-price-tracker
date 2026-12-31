@@ -105,7 +105,7 @@
     if (!/^https?:\/\//i.test(safe)) return '<span class="note-cell" title="' + esc(safe) + '">' + esc(safe.slice(0, 24)) + '</span>';
     return '<a class="src-link" href="' + esc(safe) + '" target="_blank" rel="noopener noreferrer" title="' + esc(safe) + '">' + esc(domainOf(safe)) + '</a>';
   }
-  function changeClass(v) { var n = num(v); return n === null ? 'flat' : n > 0 ? 'up' : n < 0 ? 'down' : 'flat'; }
+  function changeClass(v) { var n = num(v); return n === null ? '' : n > 0 ? 'up' : n < 0 ? 'down' : 'flat'; }
 
   function loadJson(url) {
     return fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' }).then(function (resp) {
@@ -720,14 +720,15 @@
       ['来源', r.source], ['数据类型', ORIGIN_TEXT[r.origin] || r.origin],
       ['最低价', r.price_low !== null && r.price_low !== undefined ? fmt(r.price_low) : '—'],
       ['最高价', r.price_high !== null && r.price_high !== undefined ? fmt(r.price_high) : '—'],
-      ['均价 / 单一价', fmt(avgOf(r))], ['涨跌', fmtSigned(r.change)],
+      ['均价 / 单一价', fmt(avgOf(r))], ['涨跌', fmtSigned(r.change), 'change', changeClass(r.change)],
       ['单位', r.unit || '—'], ['合约', r.contract || '—'],
       ['抓取时间', r.fetched_at ? fmtDateTime(r.fetched_at) : '—'], ['录入时间', r.entered_at ? fmtDateTime(r.entered_at) : '—'],
       ['状态', (STATUS_TEXT[r.status] || r.status) + ' (' + r.status + ')']
     ];
     var html = '<div class="dlg-grid">';
     rows.forEach(function (kv) {
-      html += '<div><div class="k">' + esc(kv[0]) + '</div><div class="v">' + esc(kv[1]) + '</div></div>';
+      var vcls = kv[3] ? ' ' + kv[3] : '';
+      html += '<div><div class="k">' + esc(kv[0]) + '</div><div class="v' + vcls + '">' + esc(kv[1]) + '</div></div>';
     });
     html += '<div class="full"><div class="k">来源链接</div><div class="v">' + (r.source_url ? '<a class="src-link" style="max-width:none;white-space:normal;word-break:break-all" href="' + esc(r.source_url) + '" target="_blank" rel="noopener noreferrer">' + esc(r.source_url) + '</a>' : '—') + '</div></div>';
     html += '<div class="full"><div class="k">备注</div><div class="v">' + esc(r.note || '—') + '</div></div>';
@@ -1515,7 +1516,7 @@
       trendSeries: series,
       kpis: items.map(function (k) {
         var chg = k.change;
-        var dir = chg === null ? 'flat' : chg > 0 ? 'up' : chg < 0 ? 'down' : 'flat';
+        var dir = chg === null ? '' : chg > 0 ? 'up' : chg < 0 ? 'down' : 'flat';
         var chgText = chg === null ? '—' : (fmtSigned(chg) + (k.pct !== null && isFinite(k.pct) ? ' (' + (k.pct > 0 ? '+' : '') + k.pct.toFixed(2) + '%)' : ''));
         return {
           name: k.name, tag: k.manual ? '人工补录' : (k.rec ? (k.rec.category + ' · ' + k.rec.market) : '暂无记录'),
