@@ -1,0 +1,100 @@
+name: Backfill Historical Aluminum Prices
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "开始日期 YYYY-MM-DD"
+        required: true
+        type: string
+      end_date:
+        description: "结束日期 YYYY-MM-DD"
+        required: true
+        type: string
+      sources:
+        description: "来源 id（逗号分隔）：shfe_al,ccmn_a00,metalcharts_ali"
+        required: false
+        default: "shfe_al"
+        type: string
+      dry_run:
+        description: "仅预演（true 不写数据，只生成预演报告）"
+        required: false
+        default: "false"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-aluminum-price
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run historical backfill
+        env:
+          METALCHARTS_API_KEY: ${{ secrets.METALCHARTS_API_KEY }}
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+          SOURCES: ${{ inputs.sources }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          REPORT="docs/backfill_report.json"
+          SUMMARY="data/history_backfill.json"
+          EXTRA=""
+          if [ "${DRY_RUN}" = "true" ]; then
+            REPORT="docs/backfill_dry_run.json"
+            EXTRA="--dry-run"
+          fi
+          python scripts/backfill_history.py \
+            --start "$START_DATE" \
+            --end "$END_DATE" \
+            --sources "$SOURCES" \
+            --report "$REPORT" \
+            --summary "$SUMMARY" \
+            $EXTRA
+          if [ -f "$REPORT" ]; then
+            echo "===== 补抓报告摘要 =====" >> "$GITHUB_STEP_SUMMARY"
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          p = "docs/backfill_dry_run.json" if os.environ.get("DRY_RUN") == "true" else "docs/backfill_report.json"
+          r = json.load(open(p, encoding="utf-8"))
+          print(f"范围：{r['range']['start']} ~ {r['range']['end']}（dry_run={r['dry_run']}）")
+          print("```json")
+          print(json.dumps(r.get("summary", {}), ensure_ascii=False, indent=2))
+          print("```")
+          PY
+          fi
+
+      - name: Commit backfill data and reports
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/al_price.json data/history_backfill.json docs/backfill_report.json docs/backfill_dry_run.json 2>/dev/null || true
+          if [ -d data/backups ]; then git add data/backups; fi
+          if git diff --cached --quiet; then
+            echo "补抓未产生文件变更"
+          else
+            git commit -m "chore(backfill): SHFE history ${{ inputs.start_date }}~${{ inputs.end_date }} (dry_run=${{ inputs.dry_run }})"
+            git show --stat --oneline HEAD
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main || true
+              git push origin HEAD:main && break
+              sleep 5
+            done
+          fi
